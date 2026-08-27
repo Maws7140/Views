@@ -5,6 +5,7 @@ import {
 	clampScale,
 	fitTransform,
 	padBounds,
+	pinchTransform,
 	screenToWorld,
 	worldToScreen,
 	zoomAbout,
@@ -104,4 +105,75 @@ test('padding an empty box leaves it empty', () => {
 	// "nothing to frame".
 	const padded = padBounds(boundsOf([]), 84, 17);
 	assert.equal(fitTransform(padded, 800, 600, 0, limits), null);
+});
+
+/**
+ * A pinch is the only way to zoom on a touchscreen, so its arithmetic is
+ * pinned here rather than left to be judged by eye on a phone.
+ */
+test('spreading two fingers zooms in about the point between them', () => {
+	const transform: ViewTransform = { scale: 1, offsetX: 0, offsetY: 0 };
+	const limits = { min: 0.05, max: 6 };
+	const center = { x: 400, y: 300 };
+	const next = pinchTransform(
+		transform,
+		{ center, distance: 100 },
+		{ center, distance: 200 },
+		limits,
+		800,
+		600,
+	);
+	assert.equal(next.scale, 2);
+	// The world point under the midpoint has not moved on screen, which is what
+	// makes a pinch feel like the canvas is being stretched under the fingers.
+	const before = screenToWorld(center, transform, 800, 600);
+	const after = worldToScreen(before, next, 800, 600);
+	assert.ok(Math.abs(after.x - center.x) < 1e-9 && Math.abs(after.y - center.y) < 1e-9);
+});
+
+test('bringing them together zooms out, and the scale limits still hold', () => {
+	const transform: ViewTransform = { scale: 0.06, offsetX: 0, offsetY: 0 };
+	const limits = { min: 0.05, max: 6 };
+	const center = { x: 100, y: 100 };
+	const next = pinchTransform(
+		transform,
+		{ center, distance: 300 },
+		{ center, distance: 30 },
+		limits,
+		800,
+		600,
+	);
+	assert.equal(next.scale, limits.min);
+});
+
+test('two fingers sliding together pan without zooming', () => {
+	const transform: ViewTransform = { scale: 1.5, offsetX: 10, offsetY: -20 };
+	const limits = { min: 0.05, max: 6 };
+	const next = pinchTransform(
+		transform,
+		{ center: { x: 100, y: 100 }, distance: 120 },
+		{ center: { x: 160, y: 90 }, distance: 120 },
+		limits,
+		800,
+		600,
+	);
+	assert.equal(next.scale, 1.5);
+	assert.equal(next.offsetX, 70);
+	assert.equal(next.offsetY, -30);
+});
+
+test('a frame with nothing to compare against leaves the view alone', () => {
+	const transform: ViewTransform = { scale: 1, offsetX: 5, offsetY: 5 };
+	const limits = { min: 0.05, max: 6 };
+	// Two fingertips reported at the same point: a real thing on a cheap
+	// digitiser, and a division by zero if it is not handled.
+	const next = pinchTransform(
+		transform,
+		{ center: { x: 0, y: 0 }, distance: 0 },
+		{ center: { x: 10, y: 10 }, distance: 50 },
+		limits,
+		800,
+		600,
+	);
+	assert.deepEqual(next, transform);
 });

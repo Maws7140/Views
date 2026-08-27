@@ -3,8 +3,10 @@ import {
 	clampScale,
 	fitTransform,
 	padBounds,
+	pinchTransform,
 	screenToWorld,
 	worldToScreen,
+	type PinchFrame,
 	type Point,
 	type ScaleLimits,
 	type ViewTransform,
@@ -31,6 +33,15 @@ import {
  * with whatever the press hit rather than with what sits under the release.
  * That threshold is why a slightly shaky click on a tile still opens it
  * instead of nudging the view a pixel.
+ *
+ * Touch is handled as the same contract with two additions, because pointer
+ * events alone are not enough on a touchscreen. `touch-action: none` on the
+ * canvas is the first: without it the browser claims a swipe as a page scroll
+ * and stops sending moves, so a one-finger pan simply does nothing. Two
+ * fingers are the second: a pinch has no wheel to fall back on, so it is
+ * tracked here, zooming about the point between the fingers and panning by
+ * however that point moves. A phone had neither, which is to say a phone had
+ * no way to move a canvas view at all.
  */
 
 export interface ViewportCallbacks<T> {
@@ -76,6 +87,8 @@ interface PointerState {
 	hit: unknown;
 }
 
+
+
 export class Viewport<T> {
 	readonly canvas: HTMLCanvasElement;
 	private readonly ctx: CanvasRenderingContext2D;
@@ -89,6 +102,10 @@ export class Viewport<T> {
 
 	private redrawScheduled = false;
 	private pointer: PointerState | null = null;
+	/** Every pointer currently down, by id, in canvas coordinates. Only touch
+	 * ever puts more than one in here. */
+	private readonly pointers = new Map<number, Point>();
+	private pinch: PinchFrame | null = null;
 	private hovered: T | null = null;
 	/** Once the user has panned or zoomed, an automatic fit would yank the view
 	 * out from under them. Every later fit is skipped until `resetView` says
@@ -107,6 +124,9 @@ export class Viewport<T> {
 		this.fitMargin = options.fitMargin ?? DEFAULT_FIT_MARGIN;
 
 		this.canvas = this.host.createEl('canvas', { cls: 'views-canvas' });
+		// Also set in the stylesheet; set here as well so a canvas still pans
+		// under a finger if a theme or a snippet overrides the class.
+		this.canvas.style.touchAction = 'none';
 		const context = this.canvas.getContext('2d');
 		if (context === null) throw new Error('Canvas 2D context unavailable');
 		this.ctx = context;
@@ -258,7 +278,7 @@ export class Viewport<T> {
 		this.canvas.addEventListener('pointerdown', (event) => this.onPointerDown(event));
 		this.canvas.addEventListener('pointermove', (event) => this.onPointerMove(event));
 		this.canvas.addEventListener('pointerup', (event) => this.onPointerUp(event));
-		this.canvas.addEventListener('pointercancel', () => this.onPointerCancel());
+		this.canvas.addEventListener('pointercancel', (event) => this.onPointerCancel(event));
 		this.canvas.addEventListener('pointerleave', () => this.setHovered(null, { x: 0, y: 0 }));
 		this.canvas.addEventListener('auxclick', (event) => this.onAuxClick(event));
 		this.canvas.addEventListener('dblclick', (event) => this.onDoubleClick(event));
@@ -299,6 +319,17 @@ export class Viewport<T> {
 	private onPointerDown(event: PointerEvent): void {
 		if (event.button !== 0) return;
 		const local = this.localPoint(event);
+		this.pointers.set(event.pointerId, local);
+		this.canvas.setPointerCapture(event.pointerId);
+
+		if (this.pointers.size >= 2) {
+			// A second finger is a pinch, never a click: whatever the first one
+			// was going to open, it is not opening it now.
+			this.pointer = null;
+			this.pinch = this.readPinch();
+			return;
+		}
+
 		this.pointer = {
 			startX: local.x,
 			startY: local.y,
@@ -307,11 +338,38 @@ export class Viewport<T> {
 			dragging: false,
 			hit: this.targetAt(event),
 		};
-		this.canvas.setPointerCapture(event.pointerId);
+	}
+
+	/** The point between the first two fingers, and how far apart they are. */
+	private readPinch(): PinchFrame | null {
+		const [first, second] = [...this.pointers.values()];
+		if (first === undefined || second === undefined) return null;
+		return {
+			center: { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 },
+			distance: Math.hypot(first.x - second.x, first.y - second.y),
+		};
+	}
+
+	/** One frame of a pinch. The arithmetic is `pinchTransform`, which is pure
+	 * and tested; this is the bookkeeping around it. */
+	private applyPinch(next: PinchFrame): void {
+		const previous = this.pinch;
+		this.pinch = next;
+		if (previous === null) return;
+		this.userAdjustedView = true;
+		this.transform = pinchTransform(this.transform, previous, next, this.scaleLimits, this.width, this.height);
+		this.requestDraw();
 	}
 
 	private onPointerMove(event: PointerEvent): void {
 		const local = this.localPoint(event);
+		if (this.pointers.has(event.pointerId)) this.pointers.set(event.pointerId, local);
+
+		if (this.pointers.size >= 2) {
+			const next = this.readPinch();
+			if (next !== null) this.applyPinch(next);
+			return;
+		}
 
 		if (this.pointer !== null) {
 			if (!this.pointer.dragging) {
@@ -338,6 +396,11 @@ export class Viewport<T> {
 	private onPointerUp(event: PointerEvent): void {
 		const state = this.pointer;
 		this.pointer = null;
+		this.pointers.delete(event.pointerId);
+		// A pinch ends the moment there is only one finger left, and the finger
+		// still down does not become a drag or a click of its own: lifting one
+		// finger of a pinch is not a gesture.
+		if (this.pointers.size < 2) this.pinch = null;
 		if (this.canvas.hasPointerCapture(event.pointerId)) {
 			this.canvas.releasePointerCapture(event.pointerId);
 		}
@@ -353,8 +416,10 @@ export class Viewport<T> {
 		this.callbacks.onClick?.(target, event);
 	}
 
-	private onPointerCancel(): void {
+	private onPointerCancel(event: PointerEvent): void {
 		this.pointer = null;
+		this.pointers.delete(event.pointerId);
+		if (this.pointers.size < 2) this.pinch = null;
 	}
 
 	private onAuxClick(event: MouseEvent): void {

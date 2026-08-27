@@ -2214,6 +2214,19 @@ body.is-phone .views-view-tabs-more {
   min-width: 30px;
 }
 
+/* Phones: a 26px target is a mouse target. The canvas controls are the only
+   way to reach a zoom level on a device with no wheel, so they get a finger's
+   worth of room. */
+body.is-phone .views-canvas-tool {
+  width: 34px;
+  height: 34px;
+}
+
+body.is-phone .views-canvas-tool .svg-icon {
+  width: 18px;
+  height: 18px;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .views-view-tab,
   .views-view-tabs-more {
@@ -3717,6 +3730,14 @@ body.is-phone .views-view-tabs-more {
 /* Zoom controls, floating over a canvas view. Bottom right, out of the way of
    a tree that grows left to right and top down, and far enough from the edge
    that a scrollbar cannot sit under them. */
+/* Every canvas in the plugin: the graph, the tree diagram and the mind map.
+   Without this a touch device hands a swipe to the page scroller and stops
+   sending pointer moves, so a one-finger pan does nothing at all and the view
+   looks frozen rather than un-panned. */
+.views-canvas {
+  touch-action: none;
+}
+
 .views-canvas-tools {
   position: absolute;
   right: var(--size-4-3, 12px);

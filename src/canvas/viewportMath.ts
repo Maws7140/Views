@@ -94,6 +94,42 @@ export function zoomAbout(
 	};
 }
 
+/** Where two fingers are, as the point between them and how far apart they
+ * are. Two frames of this is everything a pinch needs. */
+export interface PinchFrame {
+	center: Point;
+	distance: number;
+}
+
+/**
+ * The transform after one frame of a two-finger gesture.
+ *
+ * A pinch is a pan and a zoom at once: the point between the fingers is
+ * dragged, and the view is scaled by however much they spread. Applied in that
+ * order and both about the new midpoint, so a pinch that also slides does both
+ * without the zoom pulling against the pan.
+ *
+ * Returns the transform unchanged for a frame with no distance to compare
+ * against, which is what the first frame of a gesture looks like and what a
+ * fingertip landing exactly on another produces.
+ */
+export function pinchTransform(
+	transform: ViewTransform,
+	previous: PinchFrame,
+	next: PinchFrame,
+	limits: ScaleLimits,
+	width: number,
+	height: number,
+): ViewTransform {
+	if (previous.distance <= 0 || next.distance <= 0) return transform;
+	const panned: ViewTransform = {
+		...transform,
+		offsetX: transform.offsetX + (next.center.x - previous.center.x),
+		offsetY: transform.offsetY + (next.center.y - previous.center.y),
+	};
+	return zoomAbout(panned, next.center, next.distance / previous.distance, limits, width, height);
+}
+
 /**
  * The transform that puts `bounds` in frame with `margin` world units of air
  * around it.
