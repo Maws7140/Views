@@ -1,4 +1,5 @@
 import { App } from 'obsidian';
+import { CanvasTools } from '../canvas/CanvasTools';
 import { Viewport } from '../canvas/Viewport';
 import type { Point } from '../canvas/viewportMath';
 import { IconRaster, type IconGlyph } from '../graph/iconRaster';
@@ -51,6 +52,8 @@ const TILE_PADDING_X = 10;
  * screen pixels and an exact hit box would be unusable. */
 const TWISTY_HIT = 9;
 const DIMMED_ALPHA = 0.25;
+/** The scale a diagram opens at when it is too big to frame whole. */
+const READABLE_SCALE = 0.55;
 
 interface ThemeColors {
 	text: string;
@@ -72,6 +75,7 @@ export interface TreeHit {
 
 export class TreeCanvas {
 	private readonly viewport: Viewport<TreeHit>;
+	private readonly tools: CanvasTools<TreeHit>;
 	private readonly iconRaster: IconRaster;
 	private model: TreeModel = { roots: [], byId: new Map(), total: 0 };
 	private options: TreeCanvasOptions = {
@@ -102,9 +106,18 @@ export class TreeCanvas {
 			onAlternateClick: (hit) => this.onHitClicked(hit, true),
 			onHover: (hit) => this.setHovered(hit?.placed ?? null),
 		});
+		this.tools = new CanvasTools(this.containerEl, {
+			viewport: this.viewport,
+			fitPoints: () => ({
+				points: this.layout.placed,
+				halfWidth: TILE_WIDTH / 2,
+				halfHeight: TILE_HEIGHT / 2,
+			}),
+		});
 	}
 
 	destroy(): void {
+		this.tools.destroy();
 		this.viewport.destroy();
 		this.containerEl.empty();
 		this.containerEl.removeClass('views-tree-canvas');
@@ -122,7 +135,15 @@ export class TreeCanvas {
 		this.theme = readThemeColors(this.containerEl);
 		this.rebuildLayout();
 		this.viewport.fit(this.layout.placed, TILE_WIDTH / 2, TILE_HEIGHT / 2);
+		// Same argument as the mind map's: a diagram of a few thousand tiles
+		// fits only at a scale where no label survives, so open at the root
+		// where something can be read.
+		if (this.viewport.scale < READABLE_SCALE) {
+			const root = this.layout.placed[0];
+			if (root !== undefined) this.viewport.focus({ x: root.x, y: root.y }, READABLE_SCALE);
+		}
 		this.viewport.requestDraw();
+		this.tools.refresh();
 	}
 
 	private rebuildLayout(): void {
@@ -147,7 +168,10 @@ export class TreeCanvas {
 	// ---- Drawing ------------------------------------------------------------
 
 	private draw(ctx: CanvasRenderingContext2D, scale: number): void {
-		if (this.layout.placed.length === 0) return;
+		if (this.layout.placed.length === 0) {
+			drawEmptyState(ctx, scale, this.theme, this.model.total);
+			return;
+		}
 		this.drawConnectors(ctx, scale);
 		for (const placed of this.layout.placed) this.drawTile(ctx, placed);
 	}
@@ -475,4 +499,37 @@ function fallbackTheme(): ThemeColors {
 		accent: '#7c3aed',
 		fontFamily: 'sans-serif',
 	};
+}
+
+/**
+ * What a canvas mode draws when the model is empty.
+ *
+ * The outline says this in a paragraph (`TreeOutline.emptyMessage`) and the
+ * canvases said nothing at all, so a base with no hierarchy configured drew a
+ * blank pane that reads as a broken view rather than an unconfigured one. Same
+ * words, because it is the same problem and the fix is the same control.
+ */
+function drawEmptyState(
+	ctx: CanvasRenderingContext2D,
+	scale: number,
+	theme: { muted: string; fontFamily: string },
+	total: number,
+): void {
+	const lines = total === 0
+		? ['This base returned no notes.']
+		: [
+			'Nothing to nest by yet.',
+			"Set the base's Group by, or add a Then nest by property.",
+			"Grouping by file.folder gives you the vault's own folders.",
+		];
+	// Drawn in world units under the viewport's transform, so it is divided
+	// back out to keep the message the same size whatever the zoom.
+	const size = 14 / scale;
+	ctx.font = `${size}px ${theme.fontFamily}`;
+	ctx.fillStyle = theme.muted;
+	ctx.textAlign = 'center';
+	ctx.textBaseline = 'middle';
+	lines.forEach((line, index) => {
+		ctx.fillText(line, 0, (index - (lines.length - 1) / 2) * size * 1.5);
+	});
 }

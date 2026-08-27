@@ -1,4 +1,5 @@
 import { App } from 'obsidian';
+import { CanvasTools } from '../canvas/CanvasTools';
 import { Viewport } from '../canvas/Viewport';
 import type { Point } from '../canvas/viewportMath';
 import { IconRaster, type IconGlyph } from '../graph/iconRaster';
@@ -81,6 +82,11 @@ const TWISTY_HIT = 9;
  * most of its life zoomed out, and the two things that cost per node are the
  * ribbon fills and the icon glyphs.
  */
+/** The scale a map opens at when it is too big to frame whole. Comfortably
+ * above the threshold where labels stop being drawn, since a view that opens
+ * with no labels is the thing this exists to avoid. */
+const READABLE_SCALE = 0.55;
+
 const LOD = {
 	/** Below this scale a branch is drawn as a plain stroke rather than a
 	 * filled taper. The taper is a few screen pixels wide there either way. */
@@ -88,7 +94,7 @@ const LOD = {
 	/** Below this, icons are skipped. */
 	icons: 0.5,
 	/** Below this, labels are skipped and the map reads as its shape. */
-	labels: 0.28,
+	labels: 0.2,
 	/** Curve samples per branch when zoomed in, and when out. */
 	samplesNear: 14,
 	samplesFar: 5,
@@ -115,6 +121,7 @@ interface PillSize {
 
 export class MindMapCanvas {
 	private readonly viewport: Viewport<MindMapHit>;
+	private readonly tools: CanvasTools<MindMapHit>;
 	private readonly iconRaster: IconRaster;
 	/** Off-screen context used only to measure labels, which has to happen
 	 * before the layout runs and therefore cannot use the drawing one. */
@@ -149,9 +156,18 @@ export class MindMapCanvas {
 			onAlternateClick: (hit) => this.onHitClicked(hit, true),
 			onHover: (hit) => this.setHovered(hit?.placed ?? null),
 		});
+		this.tools = new CanvasTools(this.containerEl, {
+			viewport: this.viewport,
+			fitPoints: () => ({
+				points: this.layout.placed,
+				halfWidth: MAX_PILL_WIDTH / 2,
+				halfHeight: ROOT_HEIGHT / 2,
+			}),
+		});
 	}
 
 	destroy(): void {
+		this.tools.destroy();
 		this.viewport.destroy();
 		this.containerEl.empty();
 		this.containerEl.removeClass('views-tree-canvas');
@@ -170,7 +186,13 @@ export class MindMapCanvas {
 		this.measured.clear();
 		this.rebuildLayout();
 		this.viewport.fit(this.layout.placed, MAX_PILL_WIDTH / 2, ROOT_HEIGHT / 2);
+		// A map of a few thousand nodes fits only at a scale where every label
+		// has been dropped, which is a grey smear with nothing to aim at. Open
+		// over the middle at a legible zoom instead; the whole map is one click
+		// away on the fit button.
+		if (this.viewport.scale < READABLE_SCALE) this.viewport.focus({ x: 0, y: 0 }, READABLE_SCALE);
 		this.viewport.requestDraw();
+		this.tools.refresh();
 	}
 
 	private rebuildLayout(): void {
@@ -253,7 +275,10 @@ export class MindMapCanvas {
 	// ---- Drawing ------------------------------------------------------------
 
 	private draw(ctx: CanvasRenderingContext2D, scale: number): void {
-		if (this.layout.placed.length === 0) return;
+		if (this.layout.placed.length === 0) {
+			drawEmptyState(ctx, scale, this.theme, this.model.total);
+			return;
+		}
 		this.drawBranches(ctx, scale);
 		for (const placed of this.layout.placed) this.drawPill(ctx, placed, scale);
 	}
@@ -600,4 +625,37 @@ function fallbackTheme(): ThemeColors {
 		accent: '#7c3aed',
 		fontFamily: 'sans-serif',
 	};
+}
+
+/**
+ * What a canvas mode draws when the model is empty.
+ *
+ * The outline says this in a paragraph (`TreeOutline.emptyMessage`) and the
+ * canvases said nothing at all, so a base with no hierarchy configured drew a
+ * blank pane that reads as a broken view rather than an unconfigured one. Same
+ * words, because it is the same problem and the fix is the same control.
+ */
+function drawEmptyState(
+	ctx: CanvasRenderingContext2D,
+	scale: number,
+	theme: { muted: string; fontFamily: string },
+	total: number,
+): void {
+	const lines = total === 0
+		? ['This base returned no notes.']
+		: [
+			'Nothing to nest by yet.',
+			"Set the base's Group by, or add a Then nest by property.",
+			"Grouping by file.folder gives you the vault's own folders.",
+		];
+	// Drawn in world units under the viewport's transform, so it is divided
+	// back out to keep the message the same size whatever the zoom.
+	const size = 14 / scale;
+	ctx.font = `${size}px ${theme.fontFamily}`;
+	ctx.fillStyle = theme.muted;
+	ctx.textAlign = 'center';
+	ctx.textBaseline = 'middle';
+	lines.forEach((line, index) => {
+		ctx.fillText(line, 0, (index - (lines.length - 1) / 2) * size * 1.5);
+	});
 }

@@ -166,6 +166,24 @@ export class Viewport<T> {
 		this.fitBounds(padBounds(boundsOf(points), halfWidth, halfHeight));
 	}
 
+	/**
+	 * Centres the view on one world point at a chosen scale, unless the user has
+	 * already moved the view by hand.
+	 *
+	 * The counterpart to `fit` for content too big to frame. Fitting a map of a
+	 * few thousand nodes lands at a scale where every label has been dropped and
+	 * the pane reads as a grey smear, which is worse than useless: there is
+	 * nothing to recognise and nothing to aim at. Opening at a legible zoom over
+	 * the root shows a part of the map that can actually be read, and the whole
+	 * of it is one click away on the fit button.
+	 */
+	focus(point: Point, scale: number): void {
+		if (this.userAdjustedView) return;
+		const clamped = clampScale(scale, this.scaleLimits);
+		this.transform = { scale: clamped, offsetX: -point.x * clamped, offsetY: -point.y * clamped };
+		this.requestDraw();
+	}
+
 	fitBounds(bounds: WorldBounds): void {
 		const next = fitTransform(bounds, this.width, this.height, this.fitMargin, this.scaleLimits);
 		if (next === null) return;

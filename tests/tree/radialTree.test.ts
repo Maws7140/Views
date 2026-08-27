@@ -149,20 +149,6 @@ test('vertical turns the fans, and changes nothing else about the map', () => {
 	}
 });
 
-test('a heavier branch gets a wider slice than a lighter one', () => {
-	const layout = computeRadialTreeLayout(holiday(), options());
-	// `family` has four leaves, `tuscany` has one. Their children are what the
-	// slice is spent on, so measure the sky each subtree actually occupies.
-	const spread = (label: string): number => {
-		const branch = byLabel(layout.placed, label);
-		const angles = layout.placed
-			.filter((placed) => placed.branchId === branch.node.id)
-			.map((placed) => placed.angle);
-		return Math.max(...angles) - Math.min(...angles);
-	};
-	assert.ok(spread('family') > spread('tuscany'), 'the bushy branch was not given more room');
-});
-
 test('the two fans carry roughly the same weight, not the same branch count', () => {
 	// One branch with eight leaves against four branches with one each. Dealing
 	// alternately would put four twigs opposite the bush and leave one side
@@ -184,69 +170,32 @@ test('the two fans carry roughly the same weight, not the same branch count', ()
 	assert.equal(firstRing.length - rightCount, 4, 'the light branches should share the other fan');
 });
 
-test('a branch is weighted by its leaves, not by how many children it has', () => {
-	// `deep` is one child holding six leaves; `wide` is four leaves hanging
-	// straight off the branch. By leaves `deep` is the heavier of the two, by
-	// child count it is the lightest thing on the map. `anchor` is heavy enough
-	// to take one fan on its own, which is what forces the other two to share a
-	// fan and divide it between them: two branches in separate fans each take
-	// the whole sector and the weighting never shows.
-	const model = modelOf([
-		...Array.from({ length: 6 }, (_, index) => [
-			`Root/deep/inner/leaf${index}.md`,
-			'Root/deep/inner',
-		] as [string, string]),
-		...Array.from({ length: 4 }, (_, index) => [
-			`Root/wide/leaf${index}.md`,
-			'Root/wide',
-		] as [string, string]),
-		...Array.from({ length: 10 }, (_, index) => [
-			`Root/anchor/leaf${index}.md`,
-			'Root/anchor',
-		] as [string, string]),
-	]);
-	const layout = computeRadialTreeLayout(model, options());
-	// Measured on the outermost generation of each branch, which is where the
-	// slice is actually spent.
-	const spread = (label: string): number => {
-		const branch = byLabel(layout.placed, label);
-		const deepest = Math.max(
-			...layout.placed.filter((placed) => placed.branchId === branch.node.id).map((placed) => placed.depth),
-		);
-		const angles = layout.placed
-			.filter((placed) => placed.branchId === branch.node.id && placed.depth === deepest)
-			.map((placed) => placed.angle);
-		return Math.max(...angles) - Math.min(...angles);
-	};
-	assert.ok(
-		spread('deep') > spread('wide'),
-		'the branch with more leaves was given less room, so weights counted children',
-	);
-});
-
-test('a generation does not land on a circle', () => {
-	const layout = computeRadialTreeLayout(holiday(), options());
-	const ring = layout.placed.filter((placed) => placed.depth === 2);
-	assert.ok(ring.length >= 3);
-	const radii = new Set(ring.map((placed) => Math.round(placed.radius)));
-	assert.ok(radii.size > 1, 'every node of a generation sat at the same radius, which is a rank');
-});
-
 test('a chain of only children curves instead of drawing a spoke', () => {
+	// Every node of a branch travels in the branch's own direction, so the
+	// curve is not in the angles: it is the lean, which accumulates across the
+	// branch as the chain goes out. Without it the chain draws as a straight
+	// spoke, where the reference wanders.
 	const model = modelOf([['Root/a/b/c/leaf.md', 'Root/a/b/c']]);
 	const layout = computeRadialTreeLayout(model, options());
-	const angles = layout.placed
+	const chain = layout.placed
 		.filter((placed) => placed.depth >= 1)
-		.sort((a, b) => a.depth - b.depth)
-		.map((placed) => placed.angle);
-	const distinct = new Set(angles.map((angle) => angle.toFixed(6)));
-	assert.ok(distinct.size > 1, 'the chain inherited one angle the whole way out');
-	// Never doubling back: each step moves by at most the drift.
-	for (let index = 1; index < angles.length; index += 1) {
+		.sort((a, b) => a.depth - b.depth);
+	assert.ok(chain.length >= 4);
+
+	const branch = chain[0];
+	const across = { x: -Math.sin(branch.angle), y: Math.cos(branch.angle) };
+	const offsets = chain.map((placed) => placed.x * across.x + placed.y * across.y);
+	const leans = offsets.map((offset) => offset - offsets[0]);
+	assert.ok(Math.abs(leans[leans.length - 1]) > 1e-6, 'the chain never left its branch line');
+	// One way, not back and forth: a wobble either side of the line is what
+	// the first version of this did, and it does not read as a curve.
+	const sign = Math.sign(leans[leans.length - 1]);
+	for (let index = 1; index < leans.length; index += 1) {
 		assert.ok(
-			Math.abs(angles[index] - angles[index - 1]) <= RADIAL_TUNING.driftAngle + 1e-9,
-			'a step bent further than the drift allows',
+			Math.abs(leans[index]) >= Math.abs(leans[index - 1]) - 1e-9,
+			'the lean fell back towards the line',
 		);
+		assert.ok(leans[index] === 0 || Math.sign(leans[index]) === sign, 'the chain doubled back');
 	}
 });
 
@@ -262,54 +211,58 @@ test('the same base lays out identically twice, so nothing jitters on a re-query
 	}
 });
 
-test('a crowded ring is pushed out until its neighbours clear', () => {
-	// Wide nodes in a crowded ring: at the nominal radius these would overlap.
+test('a heavier branch is given more of the stack than a lighter one', () => {
+	// The first ring is stacked like every generation under it, so a branch's
+	// share is measured across the fan: `family` holds four leaves and needs
+	// four lines of stack, `tuscany` holds one and needs one.
 	const layout = computeRadialTreeLayout(holiday(), options({
-		sizeOf: () => ({ width: 160, height: 34 }),
+		sizeOf: () => ({ width: 160, height: 28 }),
 	}));
-	const clearance = Math.hypot(160, 34) + RADIAL_TUNING.collideGap;
-	for (const depth of [1, 2, 3]) {
-		const ring = [...layout.placed.filter((placed) => placed.depth === depth)]
-			.sort((a, b) => a.angle - b.angle);
-		for (let index = 1; index < ring.length; index += 1) {
-			const previous = ring[index - 1];
-			const current = ring[index];
-			const gap = Math.hypot(previous.x - current.x, previous.y - current.y);
-			assert.ok(gap >= clearance - 1e-6, `${previous.node.label} and ${current.node.label} overlap`);
-		}
-	}
+	const span = (label: string): number => {
+		const branch = byLabel(layout.placed, label);
+		const across = { x: -Math.sin(branch.angle), y: Math.cos(branch.angle) };
+		const offsets = layout.placed
+			.filter((placed) => placed.branchId === branch.node.id)
+			.map((placed) => placed.x * across.x + placed.y * across.y);
+		return Math.max(...offsets) - Math.min(...offsets);
+	};
+	assert.ok(span('family') > span('tuscany'), 'the bushy branch was not given more stack');
 });
 
-test('the ring nearest the centre gets the room it needs, not a multiple of very little', () => {
-	// Ring one sits one gap out, so a cap expressed as a multiple of its own
-	// radius is a cap of almost nothing, and wide pills there overlapped while
-	// every ring outside them had room to spare. Clearance is an absolute
-	// distance, so the allowance has to be one too.
+test('children stack beside their parent rather than fanning out from it', () => {
+	// The whole reason the layout is not a fan past the first ring: in the
+	// reference, `family`'s four children sit one above the other at about the
+	// same distance out, and that is what keeps a big map compact.
 	const layout = computeRadialTreeLayout(holiday(), options({
-		sizeOf: () => ({ width: 200, height: 34 }),
+		sizeOf: () => ({ width: 160, height: 28 }),
 	}));
-	const ring = [...layout.placed.filter((placed) => placed.depth === 1)]
-		.sort((a, b) => a.angle - b.angle);
-	const clearance = Math.hypot(200, 34) + RADIAL_TUNING.collideGap;
-	for (let index = 1; index < ring.length; index += 1) {
-		const gap = Math.hypot(ring[index].x - ring[index - 1].x, ring[index].y - ring[index - 1].y);
-		assert.ok(gap >= clearance - 1e-6, `${ring[index - 1].node.label} and ${ring[index].node.label} overlap`);
-	}
+	const family = byLabel(layout.placed, 'family');
+	const kids = layout.placed.filter((placed) => placed.depth === 2 && placed.branchId === family.node.id);
+	assert.equal(kids.length, 4);
+	// Distance along the branch is one level gap for all of them, give or take
+	// the nudge, rather than each sitting further out than the last.
+	const spread = Math.max(...kids.map((kid) => kid.radius)) - Math.min(...kids.map((kid) => kid.radius));
+	assert.ok(spread < 120, `children sat ${spread.toFixed(0)} apart along the branch, so they fanned`);
 });
 
-test('a ring moves as a unit, so one crowded pair does not fling a sibling out alone', () => {
-	// The first cut pushed the offending node outward on its own, which drew a
-	// spiral: siblings of one generation ended up a ring and a half apart.
-	const layout = computeRadialTreeLayout(holiday(), options({
-		sizeOf: () => ({ width: 160, height: 34 }),
-	}));
-	for (const depth of [1, 2, 3]) {
-		const radii = layout.placed.filter((placed) => placed.depth === depth).map((placed) => placed.radius);
-		if (radii.length < 2) continue;
-		const spread = Math.max(...radii) - Math.min(...radii);
-		const room = RADIAL_TUNING.nudgeFraction * 120 * 2;
-		assert.ok(spread <= room + 1e-6, `ring ${depth} spread ${spread}, wider than the nudge allows`);
-	}
+test('the map grows with the number of notes, not exponentially with depth', () => {
+	// The bug this layout replaced: an angular slice halves every generation,
+	// so clearing a label inside one needs a radius several times the last.
+	// A five-deep chain drew a map tens of thousands of units across.
+	const extent = (depth: number): number => {
+		const path = Array.from({ length: depth }, (_, index) => `l${index}`).join('/');
+		const model = modelOf([[`Root/${path}/leaf.md`, `Root/${path}`]]);
+		const layout = computeRadialTreeLayout(model, options({
+			ringGap: 150,
+			sizeOf: () => ({ width: 190, height: 28 }),
+		}));
+		return Math.max(...layout.placed.map((placed) => Math.hypot(placed.x, placed.y)));
+	};
+	const shallow = extent(2);
+	const deep = extent(6);
+	// Four more generations at a couple of hundred units each. Linear, with
+	// room to spare; the old layout multiplied instead.
+	assert.ok(deep < shallow + 6 * 260, `a six-deep chain reached ${deep.toFixed(0)}, from ${shallow.toFixed(0)}`);
 });
 
 test('a chain of only children does not stack its pills on top of each other', () => {
@@ -348,23 +301,6 @@ test('no two nodes overlap, whatever their labels are worth', () => {
 					+ `(${first.x.toFixed(0)}, ${first.y.toFixed(0)}) and (${second.x.toFixed(0)}, ${second.y.toFixed(0)})`,
 			);
 		}
-	}
-});
-
-test('a deeper generation never draws inside a shallower one', () => {
-	const layout = computeRadialTreeLayout(holiday(), options({
-		sizeOf: () => ({ width: 160, height: 34 }),
-	}));
-	const furthest = new Map<number, number>();
-	const nearest = new Map<number, number>();
-	for (const placed of layout.placed) {
-		furthest.set(placed.depth, Math.max(furthest.get(placed.depth) ?? 0, placed.radius));
-		nearest.set(placed.depth, Math.min(nearest.get(placed.depth) ?? Infinity, placed.radius));
-	}
-	for (const depth of [...furthest.keys()].sort((a, b) => a - b)) {
-		const deeper = nearest.get(depth + 1);
-		if (deeper === undefined) continue;
-		assert.ok(deeper > (furthest.get(depth) as number), `ring ${depth + 1} overlaps ring ${depth}`);
 	}
 });
 

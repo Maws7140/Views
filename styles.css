@@ -3714,6 +3714,58 @@ body.is-phone .views-view-tabs-more {
   text-align: center;
 }
 
+/* Zoom controls, floating over a canvas view. Bottom right, out of the way of
+   a tree that grows left to right and top down, and far enough from the edge
+   that a scrollbar cannot sit under them. */
+.views-canvas-tools {
+  position: absolute;
+  right: var(--size-4-3, 12px);
+  bottom: var(--size-4-3, 12px);
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--size-2-1, 2px);
+  padding: var(--size-2-1, 2px);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m, 8px);
+  background-color: var(--background-secondary);
+  box-shadow: var(--shadow-s);
+}
+
+.views-canvas-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-s, 4px);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.views-canvas-tool:hover {
+  background-color: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.views-canvas-tool .svg-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.views-canvas-zoom {
+  min-width: 40px;
+  padding-inline: var(--size-2-2, 4px);
+  color: var(--text-faint);
+  font-size: var(--font-ui-smaller);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
 /* Tree view, diagram mode. The canvas fills the pane and does its own
    painting; everything visual about a tile lives in TreeCanvas.ts, since a
    canvas cannot be styled from here. What is left is the host box and the
