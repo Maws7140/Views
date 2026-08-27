@@ -3,6 +3,7 @@ import { buildTreeModel, type TreeGroup, type TreeModel, type TreeNode } from '.
 import { resolveNestLevels } from './tree/treeLevels';
 import { TreeOutline } from './tree/TreeOutline';
 import { TreeCanvas } from './tree/TreeCanvas';
+import { MindMapCanvas } from './tree/MindMapCanvas';
 import type { TreeOrientation } from './graph/tidyTree';
 import { iconViewOptions, readAppearanceConfig, resolveEntryIcons } from './collection/appearance';
 import { isPropertyColorEnabled, overrideColorsForProperty } from './settings/settings';
@@ -35,7 +36,7 @@ const DEFAULT_EXPAND_DEPTH = 2;
  * state. Splitting them would mean configuring a hierarchy twice to see it two
  * ways.
  */
-export type TreeLayoutMode = 'outline' | 'diagram';
+export type TreeLayoutMode = 'outline' | 'diagram' | 'mindMap';
 
 const DEFAULT_LAYOUT_MODE: TreeLayoutMode = 'outline';
 
@@ -86,6 +87,7 @@ export class TreeView extends BasesView {
 	 * not sitting behind an outline observing resizes it will never draw for. */
 	private outline: TreeOutline | null = null;
 	private canvas: TreeCanvas | null = null;
+	private mindMap: MindMapCanvas | null = null;
 	private renderedMode: TreeLayoutMode | null = null;
 	/** The tree as last built, kept only so `persistToggle` can prune saved
 	 * rows against what still exists. */
@@ -148,21 +150,28 @@ export class TreeView extends BasesView {
 						options: {
 							outline: 'Outline',
 							diagram: 'Diagram',
+							mindMap: 'Mind map',
 						},
 					},
 					{
-						// Only the diagram reads this. Left visible in outline
-						// mode rather than hidden, because Bases builds the
-						// options pane once from a static list and a control
+						// Read by the diagram and by the mind map, which is why
+						// it is no longer named for the diagram. Left visible in
+						// outline mode rather than hidden, because Bases builds
+						// the options pane once from a static list and a control
 						// that appears and vanishes as a sibling changes reads
 						// as a glitch.
-						displayName: 'Diagram direction',
+						//
+						// The stored values do not change: a base already
+						// carrying `leftToRight` keeps meaning what it meant, and
+						// to a mind map it means the branches fan left and right
+						// rather than up and down.
+						displayName: 'Direction',
 						type: 'dropdown',
 						key: 'treeOrientation',
 						default: 'leftToRight',
 						options: {
-							leftToRight: 'Left to right',
-							topDown: 'Top down',
+							leftToRight: 'Horizontal',
+							topDown: 'Vertical',
 						},
 					},
 				],
@@ -318,6 +327,20 @@ export class TreeView extends BasesView {
 		if (this.outline !== null) {
 			this.outline.update(model, { showCounts, expandToDepth, colorOf, iconsOf, renderProperties, toggled: this.toggled });
 		}
+		if (this.mindMap !== null) {
+			if (switched) this.mindMap.resetView();
+			this.mindMap.update(model, {
+				orientation: this.orientation(),
+				showCounts,
+				expandToDepth,
+				toggled: this.toggled,
+				colorOf,
+				iconsOf,
+				// The same palette a table, a card and a Kanban board colour
+				// values from, so a branch is not a colour system of its own.
+				palette: resolveColorPalette(this.plugin.settings.colorPack, this.plugin.settings.customPalette),
+			});
+		}
 		if (this.canvas !== null) {
 			// A mode switch arrives with no framing of its own, so the diagram
 			// is allowed one fit; afterwards the user's pan and zoom stand
@@ -335,7 +358,10 @@ export class TreeView extends BasesView {
 	}
 
 	private layoutMode(): TreeLayoutMode {
-		return this.config.get('layoutMode') === 'diagram' ? 'diagram' : DEFAULT_LAYOUT_MODE;
+		const stored = this.config.get('layoutMode');
+		if (stored === 'diagram') return 'diagram';
+		if (stored === 'mindMap') return 'mindMap';
+		return DEFAULT_LAYOUT_MODE;
 	}
 
 	/** `topDown` is the org-chart reference, `leftToRight` the planning map.
@@ -357,7 +383,9 @@ export class TreeView extends BasesView {
 	private ensureRenderer(mode: TreeLayoutMode): boolean {
 		if (this.renderedMode === mode) return false;
 		this.teardownRenderer();
-		if (mode === 'diagram') {
+		if (mode === 'mindMap') {
+			this.mindMap = new MindMapCanvas(this.containerEl, this.app, (chain, expanded) => this.persistToggle(chain, expanded));
+		} else if (mode === 'diagram') {
 			this.canvas = new TreeCanvas(this.containerEl, this.app, (chain, expanded) => this.persistToggle(chain, expanded));
 		} else {
 			this.outline = new TreeOutline(this.containerEl, this.app, (chain, expanded) => this.persistToggle(chain, expanded));
@@ -371,6 +399,8 @@ export class TreeView extends BasesView {
 		this.outline = null;
 		this.canvas?.destroy();
 		this.canvas = null;
+		this.mindMap?.destroy();
+		this.mindMap = null;
 		this.renderedMode = null;
 	}
 
