@@ -1,4 +1,6 @@
 import { App, parseYaml, TFile } from 'obsidian';
+import { LEGACY_VIEW_TYPE_IDS } from '../logic/viewTypeMigration';
+import { viewDefinitionsByType } from '../views/definitions';
 
 export interface BaseViewTabModel {
 	index: number;
@@ -11,20 +13,41 @@ interface BaseDefinition {
 	views?: Array<{ name?: unknown; type?: unknown }>;
 }
 
-const VIEW_ICONS: Record<string, string> = {
+/**
+ * Bases' own view types. Ours are not listed here: they come from
+ * `VIEW_DEFINITIONS`, the same record Obsidian is handed at registration, so a
+ * view added to this plugin cannot end up with a tab icon that disagrees with
+ * its icon in the Views menu. Keeping our views here by hand was the bug: six
+ * of the eight had never been added, so their tabs drew the generic panel
+ * glyph. What is left is the core types, which are Obsidian's to change and
+ * ours only to recognise.
+ */
+const CORE_VIEW_ICONS: Record<string, string> = {
 	table: 'table-2',
 	cards: 'layout-grid',
 	list: 'list',
 	map: 'map',
 	calendar: 'calendar-days',
 	timeline: 'gantt-chart-square',
-	'views-timeline': 'gantt-chart-square',
-	'views-collection': 'gallery-horizontal-end',
-	// Legacy ids, kept so a .base file still shows the right tab icon in the
-	// moment between plugin load and the one-time view-type migration.
-	'bases-timeline-view': 'gantt-chart-square',
-	'more-bases-collection': 'gallery-horizontal-end',
 };
+
+/** What a view type Bases does not know and this plugin did not register gets:
+ * another plugin's view, or a `.base` file written by a newer Obsidian. */
+const UNKNOWN_VIEW_ICON = 'panels-top-left';
+
+/**
+ * The icon for a `.base` file's view `type`.
+ *
+ * Legacy ids resolve through the migration's own table rather than through
+ * duplicate entries here, so a file that has not been rewritten yet still
+ * shows the right tab in the moment between plugin load and the migration.
+ */
+export function viewTypeIcon(type: string): string {
+	const resolved = LEGACY_VIEW_TYPE_IDS[type] ?? type;
+	return viewDefinitionsByType().get(resolved)?.icon
+		?? CORE_VIEW_ICONS[resolved]
+		?? UNKNOWN_VIEW_ICON;
+}
 
 export class BaseViewModelReader {
 	constructor(private readonly app: App) {}
@@ -47,7 +70,7 @@ export class BaseViewModelReader {
 			return [{
 				index,
 				name,
-				icon: VIEW_ICONS[type] ?? 'panels-top-left',
+				icon: viewTypeIcon(type),
 				active: name === currentName,
 			}];
 		});

@@ -4,7 +4,7 @@ import { runViewTypeMigration } from './migrations/runViewTypeMigration';
 import { TimelinePluginSettingTab } from './settings/PluginSettingsTab';
 import { DEFAULT_SETTINGS, migrateSettings, ViewsPluginSettings } from './settings/settings';
 import { TableColorEnhancer } from './table-colors/TableColorEnhancer';
-import { VIEW_DEFINITIONS } from './views/definitions';
+import { registerViews } from './views/definitions';
 
 export type { ViewsPluginSettings } from './settings/settings';
 
@@ -17,15 +17,10 @@ export default class ViewsPlugin extends Plugin {
 	async onload(): Promise<void> {
 		await this.loadSettings();
 
-		const registrations = VIEW_DEFINITIONS.map((definition) => {
-			try {
-				return definition.register(this) ? 'ok' : 'refused';
-			} catch (error) {
-				return `threw: ${error instanceof Error ? error.message : String(error)}`;
-			}
-		});
-		if (registrations.some((result) => result !== 'ok')) {
-			console.warn('[Views] Bases is not enabled in this vault.');
+		try {
+			if (!registerViews(this)) console.warn('[Views] Bases is not enabled in this vault.');
+		} catch (error) {
+			console.error('[Views] Registering the Bases views failed.', error);
 		}
 		this.viewTabs = new BaseViewTabsEnhancer(this.app, () => this.settings);
 		this.addChild(this.viewTabs);
