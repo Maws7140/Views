@@ -51,6 +51,9 @@ export interface TimelineItem {
 	groupKey?: string;
 	/** Resolved from the "Color by" property through the shared color pipeline. */
 	color?: string;
+	/** Ordered icon candidates from the shared resolver, most specific first.
+	 * The renderer paints the first one it can. */
+	icons?: string[];
 	properties?: TimelineItemProperty[];
 	/** Set only when a completion property is configured for the view. */
 	done?: boolean;

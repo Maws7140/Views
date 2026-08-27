@@ -17,6 +17,10 @@ import { filterTree, type TreeModel, type TreeNode } from './treeModel';
  * node id and handed back to the view to persist.
  */
 
+/** Long enough to swallow a burst of typing, short enough that the list feels
+ * like it is following the cursor. */
+const FILTER_DELAY_MS = 150;
+
 export interface TreeOutlineOptions {
 	showCounts: boolean;
 	/** Rows at or above this depth start open. The tree draws every generation
@@ -51,6 +55,7 @@ export class TreeOutline {
 	private model: TreeModel = { roots: [], byId: new Map(), total: 0 };
 	private options: TreeOutlineOptions = { showCounts: true, expandToDepth: 2, toggled: new Map() };
 	private query = '';
+	private filterTimer: number | null = null;
 
 	constructor(
 		private readonly containerEl: HTMLElement,
@@ -72,9 +77,16 @@ export class TreeOutline {
 			cls: 'views-tree-filter',
 			attr: { type: 'text', placeholder: 'Filter tree...' },
 		});
+		// Debounced, because a keystroke redraws every row and the tree can hold
+		// thousands of them. Typing five characters into an undebounced filter
+		// was five full rebuilds.
 		this.filterEl.addEventListener('input', () => {
-			this.query = this.filterEl.value;
-			this.render();
+			if (this.filterTimer !== null) window.clearTimeout(this.filterTimer);
+			this.filterTimer = window.setTimeout(() => {
+				this.filterTimer = null;
+				this.query = this.filterEl.value;
+				this.render();
+			}, FILTER_DELAY_MS);
 		});
 
 		this.listEl = this.containerEl.createDiv({ cls: 'views-tree-list' });
@@ -89,10 +101,14 @@ export class TreeOutline {
 	}
 
 	destroy(): void {
+		if (this.filterTimer !== null) window.clearTimeout(this.filterTimer);
 		this.containerEl.empty();
 		this.containerEl.removeClass('views-tree');
 	}
 
+	/** Every write here lands in the view's pending map and is folded into one
+	 * `config.set` pair, so opening a whole tree is one save rather than one
+	 * per container. */
 	private setAll(expanded: boolean): void {
 		const walk = (nodes: TreeNode[]): void => {
 			for (const node of nodes) {
@@ -168,7 +184,7 @@ export class TreeOutline {
 				event.stopPropagation();
 				this.options.toggled.set(node.chain, !expanded);
 				this.onToggle(node.chain, !expanded);
-				this.render();
+				this.toggleRow(row, twisty, node, !expanded, ancestorsHaveMore);
 			});
 		}
 
@@ -194,6 +210,39 @@ export class TreeOutline {
 
 		if (!expanded) return;
 		const childrenEl = parentEl.createDiv({ cls: 'views-tree-children' });
+		node.children.forEach((child, index) => {
+			this.renderNode(child, childrenEl, [...ancestorsHaveMore, index < node.children.length - 1]);
+		});
+	}
+
+	/**
+	 * Opens or shuts one row in place, rather than redrawing the list.
+	 *
+	 * A full redraw of a 663 row tree costs about sixteen milliseconds, and
+	 * scales with the tree: a five thousand note base is a quarter of a second
+	 * per click, on top of the rebuild the saved-state write brings round
+	 * behind it. A subtree is self contained in the DOM, so opening one only
+	 * has to build that subtree.
+	 *
+	 * `renderNode` puts a row's children in a sibling `.views-tree-children`
+	 * that immediately follows the row, which is what makes this a local edit:
+	 * shutting a row removes that sibling, opening one inserts it back.
+	 */
+	private toggleRow(
+		row: HTMLElement,
+		twisty: HTMLElement,
+		node: TreeNode,
+		expanded: boolean,
+		ancestorsHaveMore: boolean[],
+	): void {
+		setIcon(twisty, expanded ? 'lucide-chevron-down' : 'lucide-chevron-right');
+
+		const next = row.nextElementSibling;
+		if (next !== null && next.classList.contains('views-tree-children')) next.remove();
+		if (!expanded) return;
+
+		const childrenEl = createDiv({ cls: 'views-tree-children' });
+		row.insertAdjacentElement('afterend', childrenEl);
 		node.children.forEach((child, index) => {
 			this.renderNode(child, childrenEl, [...ancestorsHaveMore, index < node.children.length - 1]);
 		});

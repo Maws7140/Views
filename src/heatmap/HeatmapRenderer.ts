@@ -65,21 +65,21 @@ export class HeatmapRenderer {
 		private readonly containerEl: HTMLElement,
 		private readonly callbacks: HeatmapCallbacks,
 	) {
-		this.containerEl.addClass('mbv-heatmap');
+		this.containerEl.addClass('views-heatmap');
 		// The period buttons are a column beside the whole block, not part of the
 		// header, which is where the reference puts them.
-		const layoutEl = this.containerEl.createDiv({ cls: 'mbv-heat-layout' });
-		const mainEl = layoutEl.createDiv({ cls: 'mbv-heat-main' });
-		this.headerEl = mainEl.createDiv({ cls: 'mbv-heat-header' });
-		this.totalEl = this.headerEl.createDiv({ cls: 'mbv-heat-total' });
-		this.noticeEl = mainEl.createDiv({ cls: 'mbv-heat-notice' });
-		this.bodyEl = mainEl.createDiv({ cls: 'mbv-heat-body' });
-		this.weekdaysEl = this.bodyEl.createDiv({ cls: 'mbv-heat-weekdays' });
-		this.scrollEl = this.bodyEl.createDiv({ cls: 'mbv-heat-scroll' });
-		this.monthsEl = this.scrollEl.createDiv({ cls: 'mbv-heat-months' });
-		this.gridEl = this.scrollEl.createDiv({ cls: 'mbv-heat-grid' });
-		this.legendEl = mainEl.createDiv({ cls: 'mbv-heat-legend' });
-		this.periodsEl = layoutEl.createDiv({ cls: 'mbv-heat-periods' });
+		const layoutEl = this.containerEl.createDiv({ cls: 'views-heat-layout' });
+		const mainEl = layoutEl.createDiv({ cls: 'views-heat-main' });
+		this.headerEl = mainEl.createDiv({ cls: 'views-heat-header' });
+		this.totalEl = this.headerEl.createDiv({ cls: 'views-heat-total' });
+		this.noticeEl = mainEl.createDiv({ cls: 'views-heat-notice' });
+		this.bodyEl = mainEl.createDiv({ cls: 'views-heat-body' });
+		this.weekdaysEl = this.bodyEl.createDiv({ cls: 'views-heat-weekdays' });
+		this.scrollEl = this.bodyEl.createDiv({ cls: 'views-heat-scroll' });
+		this.monthsEl = this.scrollEl.createDiv({ cls: 'views-heat-months' });
+		this.gridEl = this.scrollEl.createDiv({ cls: 'views-heat-grid' });
+		this.legendEl = mainEl.createDiv({ cls: 'views-heat-legend' });
+		this.periodsEl = layoutEl.createDiv({ cls: 'views-heat-periods' });
 
 		this.gridEl.addEventListener('pointerover', this.onPointerOver);
 		this.gridEl.addEventListener('pointerleave', this.onPointerLeave);
@@ -106,8 +106,8 @@ export class HeatmapRenderer {
 		if (!model) return;
 		const startedAt = performance.now();
 
-		this.containerEl.style.setProperty('--mbv-heat-cell', `${model.cellSize}px`);
-		this.containerEl.style.setProperty('--mbv-heat-gap', `${model.cellGap}px`);
+		this.containerEl.style.setProperty('--views-heat-cell', `${model.cellSize}px`);
+		this.containerEl.style.setProperty('--views-heat-gap', `${model.cellGap}px`);
 
 		this.renderNotice(model);
 		this.renderPeriods(model);
@@ -157,7 +157,7 @@ export class HeatmapRenderer {
 		if (model.stepper) this.renderStepper(model.stepper);
 		for (const period of model.periods) {
 			const button = this.periodsEl.createEl('button', {
-				cls: 'mbv-heat-period',
+				cls: 'views-heat-period',
 				text: periodLabel(period),
 			});
 			button.toggleClass('is-active', period === model.activePeriod);
@@ -170,16 +170,16 @@ export class HeatmapRenderer {
 	 * hidden when the data stops, so the row never changes width mid-navigation.
 	 */
 	private renderStepper(stepper: HeatPeriodStepper): void {
-		const row = this.periodsEl.createDiv({ cls: 'mbv-heat-stepper' });
-		const back = row.createEl('button', { cls: 'mbv-heat-step' });
+		const row = this.periodsEl.createDiv({ cls: 'views-heat-stepper' });
+		const back = row.createEl('button', { cls: 'views-heat-step' });
 		setIcon(back, 'lucide-chevron-left');
 		back.setAttribute('aria-label', 'Previous year');
 		back.disabled = !stepper.canStepBack;
 		back.addEventListener('click', () => this.callbacks.onStepYear(-1));
 
-		row.createDiv({ cls: 'mbv-heat-step-label', text: stepper.label });
+		row.createDiv({ cls: 'views-heat-step-label', text: stepper.label });
 
-		const forward = row.createEl('button', { cls: 'mbv-heat-step' });
+		const forward = row.createEl('button', { cls: 'views-heat-step' });
 		setIcon(forward, 'lucide-chevron-right');
 		forward.setAttribute('aria-label', 'Next year');
 		forward.disabled = !stepper.canStepForward;
@@ -194,7 +194,7 @@ export class HeatmapRenderer {
 		// labels stay readable at small cell sizes.
 		model.weekdayLabels.forEach((label, row) => {
 			this.weekdaysEl.createDiv({
-				cls: 'mbv-heat-weekday',
+				cls: 'views-heat-weekday',
 				text: WEEKDAY_LABEL_ROWS.has(row) ? label : '',
 			});
 		});
@@ -209,33 +209,33 @@ export class HeatmapRenderer {
 			const next = model.grid.monthLabels[index + 1];
 			const span = (next ? next.column : total) - label.column;
 			if (span <= 0) return;
-			const el = this.monthsEl.createDiv({ cls: 'mbv-heat-month', text: label.label });
+			const el = this.monthsEl.createDiv({ cls: 'views-heat-month', text: label.label });
 			el.style.gridColumn = `${label.column + 1} / span ${span}`;
 		});
-		this.monthsEl.style.gridTemplateColumns = `repeat(${total}, var(--mbv-heat-cell))`;
+		this.monthsEl.style.gridTemplateColumns = `repeat(${total}, var(--views-heat-cell))`;
 	}
 
 	private renderGrid(model: HeatmapModel): number {
 		this.gridEl.empty();
-		this.gridEl.style.gridTemplateColumns = `repeat(${model.grid.columns.length}, var(--mbv-heat-cell))`;
+		this.gridEl.style.gridTemplateColumns = `repeat(${model.grid.columns.length}, var(--views-heat-cell))`;
 		let painted = 0;
 
 		for (const column of model.grid.columns) {
-			const columnEl = this.gridEl.createDiv({ cls: 'mbv-heat-column' });
+			const columnEl = this.gridEl.createDiv({ cls: 'views-heat-column' });
 			for (let row = 0; row < 7; row += 1) {
 				const stamp = column.stamps[row];
 				if (stamp === null) {
 					// Outside the period. A spacer holds the row alignment and
 					// carries no path, so it can never resolve to a file.
-					columnEl.createDiv({ cls: 'mbv-heat-cell is-void' });
+					columnEl.createDiv({ cls: 'views-heat-cell is-void' });
 					continue;
 				}
 				const day = column.cells[row];
 				const level = day?.level ?? 0;
-				const cell = columnEl.createDiv({ cls: 'mbv-heat-cell' });
+				const cell = columnEl.createDiv({ cls: 'views-heat-cell' });
 				cell.dataset.level = String(level);
 				cell.dataset.day = localDayKey(stamp);
-				if (level > 0) cell.style.setProperty('--mbv-heat-color', model.levels[level - 1].color);
+				if (level > 0) cell.style.setProperty('--views-heat-color', model.levels[level - 1].color);
 				if (day?.primaryPath) {
 					cell.dataset.path = day.primaryPath;
 					cell.tabIndex = 0;
@@ -250,16 +250,16 @@ export class HeatmapRenderer {
 	private renderLegend(model: HeatmapModel): void {
 		this.legendEl.empty();
 		if (!model.showLegend) return;
-		this.legendEl.createSpan({ cls: 'mbv-heat-legend-end', text: 'Less' });
+		this.legendEl.createSpan({ cls: 'views-heat-legend-end', text: 'Less' });
 
 		// Level 0 leads the scale so the empty cell is named rather than left as
 		// an unexplained gap between "Less" and the first colour.
 		const swatch = (level: number, color: string | null, label: string): void => {
-			const item = this.legendEl.createDiv({ cls: 'mbv-heat-legend-item' });
-			const box = item.createDiv({ cls: 'mbv-heat-cell' });
+			const item = this.legendEl.createDiv({ cls: 'views-heat-legend-item' });
+			const box = item.createDiv({ cls: 'views-heat-cell' });
 			box.dataset.level = String(level);
-			if (color) box.style.setProperty('--mbv-heat-color', color);
-			item.createSpan({ cls: 'mbv-heat-legend-label', text: label });
+			if (color) box.style.setProperty('--views-heat-color', color);
+			item.createSpan({ cls: 'views-heat-legend-label', text: label });
 		};
 
 		swatch(0, null, '0');
@@ -267,7 +267,7 @@ export class HeatmapRenderer {
 			swatch(index + 1, level.color, formatRange(level));
 		});
 
-		this.legendEl.createSpan({ cls: 'mbv-heat-legend-end', text: 'More' });
+		this.legendEl.createSpan({ cls: 'views-heat-legend-end', text: 'More' });
 	}
 
 	private summaryFor(stamp: number, day: HeatDay | null, model: HeatmapModel): string {
@@ -280,7 +280,7 @@ export class HeatmapRenderer {
 	private readonly onPointerOver = (event: PointerEvent): void => {
 		const model = this.model;
 		const target = event.target instanceof Element
-			? event.target.closest<HTMLElement>('.mbv-heat-cell')
+			? event.target.closest<HTMLElement>('.views-heat-cell')
 			: null;
 		if (!model || !target || target.hasClass('is-void')) {
 			this.hideTooltip();
@@ -300,16 +300,16 @@ export class HeatmapRenderer {
 	 */
 	private showTooltip(cell: HTMLElement, summary: string, names: string[]): void {
 		if (!this.tooltipEl) {
-			this.tooltipEl = this.containerEl.createDiv({ cls: 'mbv-heat-tip' });
+			this.tooltipEl = this.containerEl.createDiv({ cls: 'views-heat-tip' });
 		}
 		const tip = this.tooltipEl;
 		tip.empty();
-		tip.createDiv({ cls: 'mbv-heat-tip-summary', text: summary });
+		tip.createDiv({ cls: 'views-heat-tip-summary', text: summary });
 		for (const name of names.slice(0, TOOLTIP_NOTE_LIMIT)) {
-			tip.createDiv({ cls: 'mbv-heat-tip-note', text: name });
+			tip.createDiv({ cls: 'views-heat-tip-note', text: name });
 		}
 		if (names.length > TOOLTIP_NOTE_LIMIT) {
-			tip.createDiv({ cls: 'mbv-heat-tip-more', text: `and ${names.length - TOOLTIP_NOTE_LIMIT} more` });
+			tip.createDiv({ cls: 'views-heat-tip-more', text: `and ${names.length - TOOLTIP_NOTE_LIMIT} more` });
 		}
 		tip.removeClass('is-hidden');
 

@@ -10,6 +10,7 @@ import {
 	setIcon,
 } from 'obsidian';
 import { ColorAssigner, ColorPackId, isCssColor, normalizeColor, resolveColorPalette, stableColor } from '../table-colors/palettes';
+import { buildIconChain, type FolderIconCandidate } from '../logic/iconChain';
 
 export type CollectionColorMode = 'none' | 'property' | 'automatic' | 'property-auto';
 export type AutomaticColorSource = 'title' | 'folder' | 'property';
@@ -60,11 +61,55 @@ interface AppWithPlugins extends App {
 	};
 }
 
-interface ExternalIconDescriptor {
+export interface ExternalIconDescriptor {
 	provider: string;
 	identifier: string;
+	/** Class carrying the @font-face Notebook Navigator injects, for the DOM. */
 	cssClass: string;
+	/** The same face named directly, for a canvas, which cannot use a class.
+	 * These names are Notebook Navigator's own and are stable; the second entry
+	 * is the system-installed font the plugin itself falls back to. */
+	fontFamily: string;
 }
+
+/** What a raw icon string turns out to be, decided once in `classifyIconSpec`. */
+export type IconSpec =
+	| { kind: 'emoji'; text: string }
+	| { kind: 'lucide'; name: string }
+	| { kind: 'font'; descriptor: ExternalIconDescriptor };
+
+const externalIconProviders: Record<string, Omit<ExternalIconDescriptor, 'identifier'>> = {
+	'fontawesome-solid': {
+		provider: 'fontawesome-solid',
+		cssClass: 'nn-iconfont-fa-solid',
+		fontFamily: "'NotebookNavigatorFontAwesomeSolid', 'Font Awesome 7 Free'",
+	},
+	'rpg-awesome': {
+		provider: 'rpg-awesome',
+		cssClass: 'nn-iconfont-rpg-awesome',
+		fontFamily: "'NotebookNavigatorRpgAwesome', 'RPG Awesome'",
+	},
+	'bootstrap-icons': {
+		provider: 'bootstrap-icons',
+		cssClass: 'nn-iconfont-bootstrap-icons',
+		fontFamily: "'NotebookNavigatorBootstrapIcons', 'Bootstrap Icons'",
+	},
+	'material-icons': {
+		provider: 'material-icons',
+		cssClass: 'nn-iconfont-material-icons',
+		fontFamily: "'NotebookNavigatorMaterialIcons', 'Material Icons'",
+	},
+	phosphor: {
+		provider: 'phosphor',
+		cssClass: 'nn-iconfont-phosphor',
+		fontFamily: "'NotebookNavigatorPhosphorIcons', 'Phosphor'",
+	},
+	'simple-icons': {
+		provider: 'simple-icons',
+		cssClass: 'nn-iconfont-simple-icons',
+		fontFamily: "'NotebookNavigatorSimpleIcons', 'Simple Icons'",
+	},
+};
 
 interface IconAssetRecord {
 	metadata?: unknown;
@@ -184,7 +229,10 @@ export function colorViewOptions(itemLabel: string): ViewOption {
 }
 
 /** Extra items let a view add its own, such as Collection's icon placement. */
-export function iconViewOptions(extraItems: Exclude<ViewOption, { type: 'group' }>[] = []): ViewOption {
+export function iconViewOptions(
+	extraItems: Exclude<ViewOption, { type: 'group' }>[] = [],
+	toggleLabel = 'Show icons',
+): ViewOption {
 	return {
 		type: 'group',
 		displayName: 'Icons',
@@ -192,7 +240,7 @@ export function iconViewOptions(extraItems: Exclude<ViewOption, { type: 'group' 
 			{
 				type: 'toggle',
 				key: 'showIcons',
-				displayName: 'Show icons',
+				displayName: toggleLabel,
 				default: true,
 			},
 			...extraItems,
@@ -270,7 +318,7 @@ function normalizeColorPack(value: unknown): ColorPackId {
 	return value === 'pastel' || value === 'vivid' || value === 'earth' || value === 'custom' ? value : 'notion';
 }
 
-function normalizeFolderIconSource(value: unknown): FolderIconSource {
+export function normalizeFolderIconSource(value: unknown): FolderIconSource {
 	return value === 'rules' || value === 'notebook-navigator' ? value : 'none';
 }
 
@@ -318,63 +366,76 @@ export function automaticColorSeed(
 	return title;
 }
 
-export function resolveCardIcons(
+/**
+ * The one icon resolver. Every view calls this and nothing else: it looks the
+ * Notebook Navigator API up itself, so a view cannot forget to pass it and a
+ * view that has never heard of Notebook Navigator still honours a user who
+ * chose it as their icon source.
+ *
+ * The returned list is ordered by specificity, and it is a list rather than one
+ * icon because a candidate can fail to resolve at paint time (a Lucide name
+ * that no longer exists, an icon font that is not installed). The renderer
+ * paints the first one it can.
+ */
+export function resolveEntryIcons(
+	app: App,
 	entry: BasesEntry,
 	config: CollectionAppearanceConfig,
-	notebookNavigator: NotebookNavigatorApi | null,
 ): string[] {
 	if (!config.showIcons) return [];
-	const icons: string[] = [];
-	const addIcon = (icon: string | null | undefined): void => {
-		const normalized = icon?.trim();
-		if (normalized && !icons.includes(normalized)) icons.push(normalized);
-	};
-	const noteIcon = config.iconProperty ? scalarValue(entry, config.iconProperty) : '';
-	addIcon(noteIcon);
-	if (config.folderIconSource === 'none') return icons;
+	const useNotebookNavigator = config.folderIconSource === 'notebook-navigator';
+	const notebookNavigator = useNotebookNavigator ? getNotebookNavigatorApi(app) : null;
+	const noteFolder = entry.file.parent;
 
-	if (config.folderIconSource === 'notebook-navigator' && notebookNavigator) {
+	let notebookFrontmatterIcon: string | null = null;
+	if (notebookNavigator) {
 		const field = notebookNavigatorFrontmatterIconFields.get(notebookNavigator);
 		if (field) {
 			const property = (field.startsWith('note.') ? field : `note.${field}`) as BasesPropertyId;
-			addIcon(scalarValue(entry, property));
-		}
-		addIcon(notebookNavigatorFileIcons.get(notebookNavigator)?.[entry.file.path]);
-	}
-	const noteFolder = entry.file.parent;
-
-	for (const folder of folderCandidates(noteFolder, config.inheritFolderIcons)) {
-		if (config.folderIconSource === 'rules') {
-			addIcon(config.folderIconRules.get(normalizeFolderPath(folder.path)));
-		}
-		if (config.folderIconSource === 'notebook-navigator' && notebookNavigator) {
-			if (notebookNavigator.isStorageReady()) {
-				// Metadata is assigned per folder. Walk the real TFolder parent chain so
-				// an unstyled subfolder inherits the closest icon above it.
-				try {
-					const icon = notebookNavigator.metadata.getFolderMeta(folder)?.icon?.trim();
-					addIcon(icon);
-				} catch {
-					// A stale folder object must not stop the rest of the card from rendering.
-				}
-			}
-			// The public metadata API is unavailable during Notebook Navigator's
-			// storage bootstrap. Its loaded settings are sufficient for direct folder
-			// assignments and prevent large vaults from showing temporary folder icons.
-			const folderIcons = notebookNavigatorFolderIcons.get(notebookNavigator);
-			addIcon(folderIcons?.[folder.path || '/']);
+			notebookFrontmatterIcon = scalarValue(entry, property);
 		}
 	}
 
-	// Notebook Navigator does not expose its configurable interface icons through
-	// the metadata API. Use the matching Obsidian defaults at the end of the chain
-	// instead of leaving an empty preview/icon slot.
-	if (config.folderIconSource === 'notebook-navigator') {
-		const rootIcon = notebookNavigator ? notebookNavigatorRootIcons.get(notebookNavigator) : null;
-		addIcon(rootIcon);
-		addIcon(defaultFolderIcon(noteFolder));
+	const folderIcons = notebookNavigator ? notebookNavigatorFolderIcons.get(notebookNavigator) : undefined;
+	const storageReady = notebookNavigator?.isStorageReady() === true;
+	const folders: FolderIconCandidate[] = folderCandidates(noteFolder, config.inheritFolderIcons)
+		.map((folder) => ({
+			path: normalizeFolderPath(folder.path),
+			// Metadata is assigned per folder, so walking the real parent chain is
+			// what lets an unstyled subfolder inherit the closest icon above it.
+			metadataIcon: storageReady ? folderMetadataIcon(notebookNavigator, folder) : null,
+			// The metadata API is unavailable during Notebook Navigator's storage
+			// bootstrap. Its loaded settings cover direct folder assignments, which
+			// keeps a large vault from showing empty icon slots for the first few
+			// seconds after a reload.
+			settingsIcon: folderIcons?.[folder.path || '/'] ?? null,
+		}));
+
+	return buildIconChain({
+		noteIcon: config.iconProperty ? scalarValue(entry, config.iconProperty) : '',
+		notebookFrontmatterIcon,
+		notebookFileIcon: notebookNavigator
+			? notebookNavigatorFileIcons.get(notebookNavigator)?.[entry.file.path] ?? null
+			: null,
+		folders,
+		rules: config.folderIconRules,
+		rootIcon: notebookNavigator ? notebookNavigatorRootIcons.get(notebookNavigator) ?? null : null,
+		// Notebook Navigator does not expose its configurable interface icons
+		// through the metadata API, so the matching Obsidian default closes the
+		// chain instead of an empty slot.
+		defaultIcon: defaultFolderIcon(noteFolder),
+		folderSource: config.folderIconSource,
+	});
+}
+
+function folderMetadataIcon(api: NotebookNavigatorApi | null, folder: TFolder): string | null {
+	if (!api) return null;
+	try {
+		return api.metadata.getFolderMeta(folder)?.icon?.trim() ?? null;
+	} catch {
+		// A stale folder object must not stop the rest of the card from rendering.
+		return null;
 	}
-	return icons;
 }
 
 export function renderCollectionIcon(container: HTMLElement, rawIcons: string[], app: App): void {
@@ -384,37 +445,64 @@ export function renderCollectionIcon(container: HTMLElement, rawIcons: string[],
 async function renderFirstAvailableIcon(container: HTMLElement, rawIcons: string[], app: App): Promise<void> {
 	for (const rawIcon of rawIcons) {
 		if (!container.isConnected) return;
-		const icon = rawIcon.trim();
-		if (!icon) continue;
-		const emoji = icon.startsWith('emoji:') ? icon.slice(6) : icon;
-		if (containsNonAscii(emoji)) {
-			container.setText(emoji);
+		const spec = classifyIconSpec(rawIcon);
+		if (!spec) continue;
+		if (spec.kind === 'emoji') {
+			container.setText(spec.text);
 			container.addClass('is-emoji');
 			return;
 		}
-
-		const lucideName = icon.replace(/^lucide[:-]/, '');
-		if (getIcon(lucideName)) {
-			setIcon(container, lucideName);
+		if (spec.kind === 'lucide') {
+			setIcon(container, spec.name);
 			return;
 		}
-
-		const externalIcon = parseExternalIcon(icon);
-		if (externalIcon && await renderExternalIcon(container, externalIcon, app)) return;
+		if (await renderExternalIcon(container, spec.descriptor, app)) return;
 	}
 	if (!container.isConnected) return;
 	setIcon(container, 'folder-closed');
 }
 
+/**
+ * Which tier an icon spec belongs to, and the single place that decides. The
+ * DOM path above and the graph's canvas rasterizer both go through this, so the
+ * two cannot answer the question differently for the same string.
+ */
+export function classifyIconSpec(rawIcon: string | null | undefined): IconSpec | null {
+	const icon = rawIcon?.trim();
+	if (!icon) return null;
+
+	const emoji = icon.startsWith('emoji:') ? icon.slice('emoji:'.length).trim() : icon;
+	if (emoji && containsNonAscii(emoji)) return { kind: 'emoji', text: emoji };
+
+	const lucideName = icon.replace(/^lucide[:-]/, '');
+	if (getIcon(lucideName)) return { kind: 'lucide', name: lucideName };
+
+	const descriptor = parseExternalIcon(icon);
+	return descriptor ? { kind: 'font', descriptor } : null;
+}
+
+/**
+ * The character an external icon-font spec paints, or null when the provider's
+ * metadata is not installed. Exported so the graph can paint one on a canvas
+ * rather than falling back to a generic glyph.
+ */
+export async function lookupExternalIconChar(
+	app: App,
+	descriptor: ExternalIconDescriptor,
+): Promise<string | null> {
+	try {
+		const metadata = await getExternalIconMetadata(app, descriptor.provider);
+		const unicode = metadata.get(descriptor.identifier);
+		if (!unicode) return null;
+		const codePoint = Number.parseInt(unicode.replace(/^0x/i, ''), 16);
+		if (!Number.isFinite(codePoint) || codePoint <= 0) return null;
+		return String.fromCodePoint(codePoint);
+	} catch {
+		return null;
+	}
+}
+
 function parseExternalIcon(icon: string): ExternalIconDescriptor | null {
-	const providers: Record<string, { provider: string; cssClass: string }> = {
-		'fontawesome-solid': { provider: 'fontawesome-solid', cssClass: 'nn-iconfont-fa-solid' },
-		'rpg-awesome': { provider: 'rpg-awesome', cssClass: 'nn-iconfont-rpg-awesome' },
-		'bootstrap-icons': { provider: 'bootstrap-icons', cssClass: 'nn-iconfont-bootstrap-icons' },
-		'material-icons': { provider: 'material-icons', cssClass: 'nn-iconfont-material-icons' },
-		phosphor: { provider: 'phosphor', cssClass: 'nn-iconfont-phosphor' },
-		'simple-icons': { provider: 'simple-icons', cssClass: 'nn-iconfont-simple-icons' },
-	};
 	const prefixes: Record<string, string> = {
 		fas: 'fontawesome-solid',
 		ra: 'rpg-awesome',
@@ -436,7 +524,7 @@ function parseExternalIcon(icon: string): ExternalIconDescriptor | null {
 		providerId = prefixes[icon.slice(0, separator)] ?? '';
 		identifier = icon.slice(separator + 1);
 	}
-	const provider = providers[providerId];
+	const provider = externalIconProviders[providerId];
 	if (!provider || !identifier) return null;
 	return { ...provider, identifier };
 }

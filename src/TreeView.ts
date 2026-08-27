@@ -56,6 +56,11 @@ const DEFAULT_LAYOUT_MODE: TreeLayoutMode = 'outline';
  */
 const MAX_EXPAND_DEPTH = 20;
 
+/** How long a burst of toggles is allowed to run before it is written. Long
+ * enough that Expand all over a large tree lands as one write, short enough
+ * that a single click is saved before anything else can happen to the pane. */
+const PERSIST_DELAY_MS = 400;
+
 export function nestBySlotKeys(): string[] {
 	return Array.from({ length: NEST_SLOTS }, (_, index) => `nestBy${index + 1}`);
 }
@@ -91,6 +96,10 @@ export class TreeView extends BasesView {
 	 */
 	private readonly toggled = new Map<string, boolean>();
 	private toggledSeeded = false;
+	/** Toggles made since the last write, folded into one write by
+	 * `flushToggles`. See `persistToggle` for why the write is deferred. */
+	private readonly pendingToggles = new Map<string, boolean>();
+	private persistTimer: number | null = null;
 
 	constructor(
 		private readonly plugin: ViewsPlugin,
@@ -104,6 +113,11 @@ export class TreeView extends BasesView {
 	}
 
 	onunload(): void {
+		if (this.persistTimer !== null) {
+			window.clearTimeout(this.persistTimer);
+			this.persistTimer = null;
+			this.flushToggles();
+		}
 		this.unsubscribeColors();
 		this.teardownRenderer();
 	}
@@ -236,6 +250,32 @@ export class TreeView extends BasesView {
 	}
 
 	onDataUpdated(): void {
+		// A view that throws mid-render used to leave a visibly empty tree behind,
+		// because the outline's toolbar and empty state were built in the
+		// constructor. The renderer is built lazily now, so the same throw would
+		// leave a blank pane and no way to tell a broken view from an empty query.
+		// Reporting it where the tree should be is the difference between a bug
+		// that can be described and one that can only be described as "gone".
+		try {
+			this.renderTree();
+		} catch (error) {
+			this.reportFailure(error);
+		}
+	}
+
+	private reportFailure(error: unknown): void {
+		console.error('[Views] Tree view failed to render.', error);
+		this.teardownRenderer();
+		this.containerEl.empty();
+		this.containerEl.addClass('views-tree');
+		const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+		const notice = this.containerEl.createDiv({ cls: 'views-tree-empty' });
+		notice.createDiv({ text: 'The tree could not be built.' });
+		notice.createEl('code', { text: message });
+		notice.createDiv({ text: 'The full stack is in the developer console.' });
+	}
+
+	private renderTree(): void {
 		const entries = this.data?.data ?? [];
 		const typeProperty = this.config.getAsPropertyId('typeProperty');
 		const appearance = readAppearanceConfig(this.config);
@@ -459,15 +499,50 @@ export class TreeView extends BasesView {
 	 * clears the legacy `expanded` object: the first toggle after this ships
 	 * writes the new keys and blanks the old one.
 	 */
+	/**
+	 * Records one toggle in memory and schedules the write.
+	 *
+	 * The write is deferred rather than immediate because a `config.set` costs
+	 * about five milliseconds and, half a second later, comes back round as a
+	 * full `onDataUpdated`: model rebuilt, every row redrawn. Writing two or
+	 * three values per toggle meant Expand all over a 505 note base issued 358
+	 * writes, which is roughly two seconds of blocking and a queue of hundreds
+	 * of rebuilds. Coalescing them into one write at the end of the burst turns
+	 * that into two.
+	 *
+	 * The in-memory `toggled` map is the live state either way, so the tree on
+	 * screen is correct before the write lands.
+	 */
 	private persistToggle(chain: string, expanded: boolean): void {
+		this.toggled.set(chain, expanded);
+		this.pendingToggles.set(chain, expanded);
+		if (this.persistTimer !== null) window.clearTimeout(this.persistTimer);
+		this.persistTimer = window.setTimeout(() => {
+			this.persistTimer = null;
+			this.flushToggles();
+		}, PERSIST_DELAY_MS);
+	}
+
+	/** Folds every toggle since the last write into one pair of config writes,
+	 * then prunes both lists to rows the current model actually has.
+	 *
+	 * Pruning on write is what stops the file growing without bound as a user
+	 * renames folders or reworks the hierarchy, and it is also what finally
+	 * clears the legacy `expanded` object: the first flush after this ships
+	 * writes the new keys and blanks the old one. */
+	private flushToggles(): void {
+		if (this.pendingToggles.size === 0) return;
 		const live = this.liveChains();
 		const collapsed = new Set(this.storedList('collapsedRows'));
 		const opened = new Set(this.storedList('expandedRows'));
 
-		collapsed.delete(chain);
-		opened.delete(chain);
-		if (expanded) opened.add(chain);
-		else collapsed.add(chain);
+		for (const [chain, expanded] of this.pendingToggles) {
+			collapsed.delete(chain);
+			opened.delete(chain);
+			if (expanded) opened.add(chain);
+			else collapsed.add(chain);
+		}
+		this.pendingToggles.clear();
 
 		const keep = (chains: Set<string>): string[] => [...chains].filter((value) => live.has(value));
 		this.config.set('collapsedRows', keep(collapsed));

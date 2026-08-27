@@ -92,9 +92,11 @@ export function computeTreeLayout(model: TreeModel, options: TreeLayoutOptions):
 	// notes through `parentProperty` with no depth bound, and a layout is a bad
 	// place to meet the engine's stack limit. `tidyTree.ts` makes the same
 	// choice for the same reason (its deviation 2).
+	// Walked with a cursor rather than `shift()`, which is O(n) on an array and
+	// made this quadratic in the node count.
 	const queue: TreeNode[] = [...model.roots];
-	while (queue.length > 0) {
-		const node = queue.shift() as TreeNode;
+	for (let cursor = 0; cursor < queue.length; cursor++) {
+		const node = queue[cursor];
 		visible.set(node.id, node);
 		if (node.children.length === 0) continue;
 		if (!isExpanded(node, options)) {

@@ -11,6 +11,12 @@ import {
 } from 'obsidian';
 import { CalendarRenderer, type CalendarModel } from './calendar/CalendarRenderer';
 import {
+	iconViewOptions,
+	readAppearanceConfig,
+	renderCollectionIcon,
+	resolveEntryIcons,
+} from './collection/appearance';
+import {
 	bucketSamples,
 	buildMonth,
 	monthKey,
@@ -27,7 +33,10 @@ import { isPropertyColorEnabled } from './settings/settings';
 import { propertyValueColorSeed, renderPropertyValue } from './ui/PropertyValueRenderer';
 import type ViewsPlugin from './main';
 
-export const CalendarViewType = 'more-bases-calendar';
+// The wire value written into every .base file that uses this view. It can
+// never change once a vault has one on disk: 'views-calendar' is the
+// permanent id, the same rule `SearchViewType` documents in `SearchView.ts`.
+export const CalendarViewType = 'views-calendar';
 
 /** Light to deep, so a low day stays legible under the day number. */
 const DEFAULT_RAMP = ['#e2ddfb', '#bcb0f7', '#8e7cf0', '#5b47d6'];
@@ -58,12 +67,13 @@ export class CalendarView extends BasesView {
 		scrollEl: HTMLElement,
 	) {
 		super(controller);
-		this.containerEl = scrollEl.createDiv({ cls: 'mbv-calendar-host' });
+		this.containerEl = scrollEl.createDiv({ cls: 'views-calendar-host' });
 		this.renderer = new CalendarRenderer(this.containerEl, {
 			onStepMonth: (delta) => this.stepMonth(delta),
 			onToday: () => this.goToToday(),
 			onSelectDay: (key) => this.selectDay(key),
 			renderEntry: (containerEl, path) => this.renderEntryProperties(containerEl, path),
+			renderEntryIcon: (containerEl, path) => this.renderEntryIcon(containerEl, path),
 		});
 		// Bound here rather than in onload, the same as every other view. Handlers
 		// registered in onload never fire.
@@ -168,6 +178,7 @@ export class CalendarView extends BasesView {
 					},
 				],
 			},
+			iconViewOptions([], 'Show note icons'),
 		];
 	}
 
@@ -289,6 +300,16 @@ export class CalendarView extends BasesView {
 		return null;
 	}
 
+	/** The plugin's one icon path, so a note carries the same icon here that it
+	 * carries on a card, a bar or a graph node. */
+	private renderEntryIcon(containerEl: HTMLElement, path: string): void {
+		const entry = this.entriesByPath.get(path);
+		if (!entry) return;
+		const icons = resolveEntryIcons(this.app, entry, readAppearanceConfig(this.config));
+		if (!icons.length) return;
+		renderCollectionIcon(containerEl.createSpan({ cls: 'views-cal-detail-icon' }), icons, this.app);
+	}
+
 	/** One property cell per configured property, the same list every view reads. */
 	private renderEntryProperties(containerEl: HTMLElement, path: string): void {
 		const entry = this.entriesByPath.get(path);
@@ -298,7 +319,7 @@ export class CalendarView extends BasesView {
 			const value = entry.getValue(property);
 			if (value === null || value === undefined) continue;
 			if (!value.toString().trim()) continue;
-			const valueEl = containerEl.createDiv({ cls: 'mbv-cal-prop' });
+			const valueEl = containerEl.createDiv({ cls: 'views-cal-prop' });
 			renderPropertyValue(valueEl, value, {
 				app: this.app,
 				property,
@@ -376,7 +397,7 @@ export class CalendarView extends BasesView {
 	 */
 	private resolveTarget(event: Event): EntryTarget | null {
 		const target = event.target instanceof Element
-			? event.target.closest<HTMLElement>('.mbv-cal-detail-item, .mbv-cal-day')
+			? event.target.closest<HTMLElement>('.views-cal-detail-item, .views-cal-day')
 			: null;
 		const path = target?.dataset.path;
 		const file = path ? this.entriesByPath.get(path)?.file : null;

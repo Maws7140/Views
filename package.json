@@ -1,12 +1,13 @@
 {
-	"name": "more-bases-views",
+	"name": "views",
 	"version": "0.11.2",
 	"description": "Theme-native custom views for Obsidian Bases",
 	"main": "main.js",
 	"scripts": {
 		"dev": "node esbuild.config.mjs",
 		"build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
-		"version": "node version-bump.mjs && git add manifest.json versions.json"
+		"version": "node version-bump.mjs && git add manifest.json versions.json",
+		"test": "node scripts/test.mjs"
 	},
 	"keywords": [],
 	"author": "",

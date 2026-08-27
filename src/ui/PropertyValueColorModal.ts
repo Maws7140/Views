@@ -24,17 +24,17 @@ export class PropertyValueColorModal extends Modal {
 
 	onOpen(): void {
 		const { contentEl } = this;
-		contentEl.addClass('mbv-value-color-modal');
+		contentEl.addClass('views-value-color-modal');
 		this.setTitle(`Color for "${this.valueLabel}"`);
 		contentEl.createEl('p', {
-			cls: 'mbv-value-color-hint',
+			cls: 'views-value-color-hint',
 			text: `Applies everywhere ${this.displayName} shows a colored pill.`,
 		});
 
-		const swatchesEl = contentEl.createDiv({ cls: 'mbv-value-color-swatches' });
+		const swatchesEl = contentEl.createDiv({ cls: 'views-value-color-swatches' });
 		for (const hex of this.swatches) {
-			const swatchEl = swatchesEl.createDiv({ cls: 'mbv-value-color-swatch' });
-			swatchEl.style.setProperty('--mbv-swatch-color', hex);
+			const swatchEl = swatchesEl.createDiv({ cls: 'views-color-picker-swatch' });
+			swatchEl.style.setProperty('--views-color-picker-swatch-color', hex);
 			swatchEl.toggleClass('is-selected', hex.toLowerCase() === this.currentColor?.toLowerCase());
 			swatchEl.setAttr('role', 'button');
 			swatchEl.setAttr('aria-label', hex);
@@ -44,9 +44,9 @@ export class PropertyValueColorModal extends Modal {
 			});
 		}
 
-		const hexRowEl = contentEl.createDiv({ cls: 'mbv-value-color-hex-row' });
+		const hexRowEl = contentEl.createDiv({ cls: 'views-value-color-hex-row' });
 		const hexInputEl = hexRowEl.createEl('input', {
-			cls: 'mbv-value-color-hex-input',
+			cls: 'views-value-color-hex-input',
 			attr: { type: 'text', placeholder: '#rrggbb', maxlength: '7' },
 		});
 		hexInputEl.value = this.currentColor ?? '';
@@ -67,7 +67,7 @@ export class PropertyValueColorModal extends Modal {
 		});
 
 		if (this.currentColor) {
-			const resetBtn = contentEl.createEl('button', { text: 'Reset to automatic', cls: 'mbv-value-color-reset' });
+			const resetBtn = contentEl.createEl('button', { text: 'Reset to automatic', cls: 'views-value-color-reset' });
 			resetBtn.addEventListener('click', () => {
 				this.callbacks.onReset();
 				this.close();

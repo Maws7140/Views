@@ -51,11 +51,11 @@ export class CollectionScrollbar {
 		private readonly orientation: ScrollbarOrientation,
 		observeMutations = false,
 	) {
-		hostEl.addClass('mbv-scroll-host');
-		targetEl.addClass('mbv-scroll-surface');
+		hostEl.addClass('views-scroll-host');
+		targetEl.addClass('views-scroll-surface');
 		this.generatedTargetId = !targetEl.id;
-		if (this.generatedTargetId) targetEl.id = `mbv-scroll-surface-${++nextScrollSurfaceId}`;
-		this.trackEl = hostEl.createDiv({ cls: `mbv-scrollbar is-${orientation}` });
+		if (this.generatedTargetId) targetEl.id = `views-scroll-surface-${++nextScrollSurfaceId}`;
+		this.trackEl = hostEl.createDiv({ cls: `views-scrollbar is-${orientation}` });
 		this.trackEl.setAttrs({
 			role: 'scrollbar',
 			tabindex: '-1',
@@ -67,7 +67,7 @@ export class CollectionScrollbar {
 			'aria-valuenow': '0',
 			'aria-disabled': 'true',
 		});
-		this.thumbEl = this.trackEl.createDiv({ cls: 'mbv-scrollbar-thumb' });
+		this.thumbEl = this.trackEl.createDiv({ cls: 'views-scrollbar-thumb' });
 		this.targetEl.addEventListener('scroll', this.onScroll, { passive: true });
 		this.hostEl.addEventListener('pointermove', this.onHostPointerMove, { passive: true });
 		this.hostEl.addEventListener('pointerleave', this.onHostPointerLeave, { passive: true });
@@ -100,7 +100,7 @@ export class CollectionScrollbar {
 		unobserveResize(this.hostEl, this.scheduleGeometryUpdate);
 		this.mutationObserver?.disconnect();
 		this.trackEl.remove();
-		this.targetEl.removeClass('mbv-scroll-surface');
+		this.targetEl.removeClass('views-scroll-surface');
 		if (this.generatedTargetId) this.targetEl.removeAttribute('id');
 	}
 
@@ -133,10 +133,10 @@ export class CollectionScrollbar {
 	private findPointerOwner(target: EventTarget | null): HTMLElement | null {
 		let element = target instanceof Element ? target : null;
 		while (element && this.hostEl.contains(element)) {
-			const host = element.closest<HTMLElement>('.mbv-scroll-host');
+			const host = element.closest<HTMLElement>('.views-scroll-host');
 			if (!host || !this.hostEl.contains(host)) return null;
 			const ownsActiveAxis = Array.from(host.children).some((child) =>
-				child.matches(`.mbv-scrollbar.is-${this.orientation}.is-active`),
+				child.matches(`.views-scrollbar.is-${this.orientation}.is-active`),
 			);
 			if (ownsActiveAxis) return host;
 			element = host.parentElement;
@@ -163,7 +163,7 @@ export class CollectionScrollbar {
 		if (!this.trackEl.hasClass('is-active')) return;
 		const scrollPosition = this.orientation === 'vertical' ? this.targetEl.scrollTop : this.targetEl.scrollLeft;
 		const thumbPosition = this.maxScroll > 0 ? this.thumbTravel * (scrollPosition / this.maxScroll) : 0;
-		this.trackEl.style.setProperty('--mbv-scroll-thumb-position', `${thumbPosition}px`);
+		this.trackEl.style.setProperty('--views-scroll-thumb-position', `${thumbPosition}px`);
 		this.trackEl.setAttr('aria-valuenow', String(Math.round(scrollPosition)));
 	}
 
@@ -188,7 +188,7 @@ export class CollectionScrollbar {
 		const trackLength = this.positionTrack();
 		const thumbLength = Math.min(trackLength, Math.max(MIN_THUMB_SIZE, trackLength * (this.viewportSize / contentSize)));
 		this.thumbTravel = Math.max(0, trackLength - thumbLength);
-		this.trackEl.style.setProperty('--mbv-scroll-thumb-size', `${thumbLength}px`);
+		this.trackEl.style.setProperty('--views-scroll-thumb-size', `${thumbLength}px`);
 	}
 
 	private positionTrack(): number {

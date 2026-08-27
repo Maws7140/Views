@@ -15,6 +15,7 @@ import {
 	iconViewOptions,
 	readAppearanceConfig,
 	resolveCardColor,
+	resolveEntryIcons,
 	type CollectionAppearanceConfig,
 } from './collection/appearance';
 import { EntryInteractions, type EntryTarget } from './ui/EntryInteractions';
@@ -26,7 +27,10 @@ import type { TimelineConfig, TimelineItem, TimelineItemProperty, TimelineViewpo
 import type BasesTimelinePlugin from './main';
 import { CalendarPickerModal } from './ui/CalendarPickerModal';
 
-export const TimelineViewType = 'bases-timeline-view';
+// The wire value written into every .base file that uses this view. It can
+// never change once a vault has one on disk: 'views-timeline' is the
+// permanent id, the same rule `SearchViewType` documents in `SearchView.ts`.
+export const TimelineViewType = 'views-timeline';
 
 /** Spellings a vault or task plugin uses for a finished item. */
 const DONE_VALUES = new Set(['true', 'yes', 'done', 'complete', 'completed', 'x', '✅']);
@@ -517,6 +521,7 @@ export class TimelineView extends BasesView {
 			endTs: endTs ?? undefined,
 			groupKey: groupKey ?? undefined,
 			color: this.resolveItemColor(entry, groupKey) ?? undefined,
+			icons: resolveEntryIcons(this.app, entry, this.appearance()),
 			properties: config.showBarProperties ? this.collectBarProperties(entry) : [],
 			done: this.resolveDone(entry),
 		};

@@ -22,6 +22,9 @@ agent.md
 /obsidian-bases-timeline/
 /_scratch/
 
+# Compiled test bundles (tests/ itself is committed)
+/test-build/
+
 # obsidian
 data.json
 

@@ -18,7 +18,11 @@ const VIEW_ICONS: Record<string, string> = {
 	map: 'map',
 	calendar: 'calendar-days',
 	timeline: 'gantt-chart-square',
-	'more-bases-timeline': 'gantt-chart-square',
+	'views-timeline': 'gantt-chart-square',
+	'views-collection': 'gallery-horizontal-end',
+	// Legacy ids, kept so a .base file still shows the right tab icon in the
+	// moment between plugin load and the one-time view-type migration.
+	'bases-timeline-view': 'gantt-chart-square',
 	'more-bases-collection': 'gallery-horizontal-end',
 };
 

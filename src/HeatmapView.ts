@@ -31,7 +31,10 @@ import { EntryInteractions, type EntryTarget } from './ui/EntryInteractions';
 import { extractTimestamp } from './logic/dateValue';
 import { isCssColor } from './table-colors/palettes';
 
-export const HeatmapViewType = 'more-bases-heatmap';
+// The wire value written into every .base file that uses this view. It can
+// never change once a vault has one on disk: 'views-heatmap' is the
+// permanent id, the same rule `SearchViewType` documents in `SearchView.ts`.
+export const HeatmapViewType = 'views-heatmap';
 
 /**
  * GitHub's own ramp. These are the four positive levels; level 0 is the empty
@@ -55,7 +58,7 @@ export class HeatmapView extends BasesView {
 
 	constructor(controller: QueryController, scrollEl: HTMLElement) {
 		super(controller);
-		this.containerEl = scrollEl.createDiv({ cls: 'mbv-heatmap-host' });
+		this.containerEl = scrollEl.createDiv({ cls: 'views-heatmap-host' });
 		this.renderer = new HeatmapRenderer(this.containerEl, {
 			onPeriodChange: (period) => this.config.set('period', period),
 			onStepYear: (delta) => this.stepYear(delta),
@@ -401,7 +404,7 @@ export class HeatmapView extends BasesView {
 	 */
 	private resolveTarget(event: Event): EntryTarget | null {
 		const target = event.target instanceof Element
-			? event.target.closest<HTMLElement>('.mbv-heat-cell')
+			? event.target.closest<HTMLElement>('.views-heat-cell')
 			: null;
 		const path = target?.dataset.path;
 		const file = path ? this.filesByPath.get(path) : null;

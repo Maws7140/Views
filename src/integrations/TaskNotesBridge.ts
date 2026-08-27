@@ -71,7 +71,7 @@ interface TaskNotesApi {
 const SUPPORTED_API_VERSION = 1;
 
 /** Recorded on every mutation so a TaskNotes user can see where it came from. */
-const MUTATION_SOURCE = 'more-bases-views';
+const MUTATION_SOURCE = 'views';
 
 /** The fields with a dedicated setter, which does more than a generic patch. */
 const DEDICATED_SETTERS = ['status', 'priority', 'due', 'scheduled'] as const;

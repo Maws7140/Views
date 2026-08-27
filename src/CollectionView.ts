@@ -19,11 +19,13 @@ import {
 	FolderIconSource,
 	getNotebookNavigatorApi,
 	invalidateNotebookNavigatorIconCache,
+	normalizeFolderIconSource,
 	NotebookNavigatorApi,
 	parseFolderIconRules,
+	iconViewOptions,
 	renderCollectionIcon,
 	resolveCardColor,
-	resolveCardIcons,
+	resolveEntryIcons,
 } from './collection/appearance';
 import { ColorAssigner, ColorPackId, resolveColorPalette } from './table-colors/palettes';
 import { isPropertyColorEnabled, overrideColorsForProperty } from './settings/settings';
@@ -34,7 +36,10 @@ import { CollectionScrollbar, ScrollbarOrientation } from './collection/Collecti
 import { reportPerformance } from './performance/metrics';
 import type ViewsPlugin from './main';
 
-export const CollectionViewType = 'more-bases-collection';
+// The wire value written into every .base file that uses this view. It can
+// never change once a vault has one on disk: 'views-collection' is the
+// permanent id, the same rule `SearchViewType` documents in `SearchView.ts`.
+export const CollectionViewType = 'views-collection';
 
 type CollectionLayout = 'carousel' | 'grid';
 type CardAspect = 'flexible' | 'square';
@@ -135,8 +140,8 @@ export class CollectionView extends BasesView {
 
 	constructor(private readonly plugin: ViewsPlugin, controller: QueryController, parentEl: HTMLElement) {
 		super(controller);
-		this.scrollHostEl = parentEl.createDiv({ cls: 'mbv-collection-shell' });
-		this.containerEl = this.scrollHostEl.createDiv({ cls: 'mbv-collection' });
+		this.scrollHostEl = parentEl.createDiv({ cls: 'views-collection-shell' });
+		this.containerEl = this.scrollHostEl.createDiv({ cls: 'views-collection' });
 		this.registerEvent(this.app.vault.on('delete', (file) => this.removeDeletedFile(file.path)));
 		this.registerDomEvent(this.containerEl, 'click', (event) => this.handleCardClick(event));
 		this.registerDomEvent(this.containerEl, 'dblclick', (event) => this.handleCardDoubleClick(event));
@@ -337,59 +342,19 @@ export class CollectionView extends BasesView {
 					},
 				],
 			},
-			{
-				type: 'group',
-				displayName: 'Icons',
-				items: [
-					{
-						type: 'toggle',
-						key: 'showIcons',
-						displayName: 'Show card icons',
-						default: true,
+			iconViewOptions([
+				{
+					type: 'dropdown',
+					key: 'iconPlacement',
+					displayName: 'Icon placement',
+					default: 'automatic',
+					options: {
+						automatic: 'Preview, or title with image',
+						preview: 'Preview slot',
+						title: 'Beside title',
 					},
-					{
-						type: 'dropdown',
-						key: 'iconPlacement',
-						displayName: 'Icon placement',
-						default: 'automatic',
-						options: {
-							automatic: 'Preview, or title with image',
-							preview: 'Preview slot',
-							title: 'Beside title',
-						},
-					},
-					{
-						type: 'property',
-						key: 'iconProperty',
-						displayName: 'Frontmatter icon property',
-						default: 'note.icon',
-						placeholder: 'Emoji or Lucide icon name',
-					},
-					{
-						type: 'dropdown',
-						key: 'folderIconSource',
-						displayName: 'Folder icon source',
-						default: 'none',
-						options: {
-							'notebook-navigator': 'Notebook Navigator',
-							rules: 'Views folder rules',
-							none: 'None',
-						},
-					},
-					{
-						type: 'multitext',
-						key: 'folderIconRules',
-						displayName: 'Folder icon rules (path=icon)',
-						default: [],
-					},
-					{
-						type: 'toggle',
-						key: 'inheritFolderIcons',
-						displayName: 'Inherit icons in subfolders',
-						default: true,
-					},
-				],
-			},
+				},
+			], 'Show card icons'),
 		];
 	}
 
@@ -461,8 +426,8 @@ export class CollectionView extends BasesView {
 				? 'square'
 				: 'rounded',
 			iconProperty: this.config.getAsPropertyId('iconProperty')
-				?? (this.folderIconSource(folderIconSource) === 'notebook-navigator' ? null : 'note.icon'),
-			folderIconSource: this.folderIconSource(folderIconSource),
+				?? (normalizeFolderIconSource(folderIconSource) === 'notebook-navigator' ? null : 'note.icon'),
+			folderIconSource: normalizeFolderIconSource(folderIconSource),
 			folderIconRules: parseFolderIconRules(this.config.get('folderIconRules')),
 			inheritFolderIcons: this.config.get('inheritFolderIcons') !== false,
 		};
@@ -482,10 +447,6 @@ export class CollectionView extends BasesView {
 
 	private colorPack(value: unknown): ColorPackId {
 		return value === 'pastel' || value === 'vivid' || value === 'earth' || value === 'custom' ? value : 'notion';
-	}
-
-	private folderIconSource(value: unknown): FolderIconSource {
-		return value === 'rules' || value === 'notebook-navigator' ? value : 'none';
 	}
 
 	private iconPlacement(value: unknown): IconPlacement {
@@ -518,10 +479,10 @@ export class CollectionView extends BasesView {
 		this.containerEl.toggleClass('is-carousel', config.layout === 'carousel');
 
 		if (!this.data?.data?.length) {
-			const emptyEl = this.containerEl.createDiv({ cls: 'mbv-empty' });
-			setIcon(emptyEl.createSpan({ cls: 'mbv-empty-icon' }), 'images');
-			emptyEl.createDiv({ cls: 'mbv-empty-title', text: 'No items in this collection' });
-			emptyEl.createDiv({ cls: 'mbv-empty-description', text: 'Adjust the Base filters or add matching files.' });
+			const emptyEl = this.containerEl.createDiv({ cls: 'views-empty' });
+			setIcon(emptyEl.createSpan({ cls: 'views-empty-icon' }), 'images');
+			emptyEl.createDiv({ cls: 'views-empty-title', text: 'No items in this collection' });
+			emptyEl.createDiv({ cls: 'views-empty-description', text: 'Adjust the Base filters or add matching files.' });
 			return;
 		}
 
@@ -529,10 +490,10 @@ export class CollectionView extends BasesView {
 		const showHeadings = groups.length > 1 || groups.some((group) => group.key?.isTruthy());
 
 		for (const group of groups) {
-			const sectionEl = this.containerEl.createEl('section', { cls: 'mbv-section' });
+			const sectionEl = this.containerEl.createEl('section', { cls: 'views-section' });
 			if (showHeadings) this.renderGroupHeader(sectionEl, group.key?.toString() || 'Ungrouped', group.entries.length);
 
-			const railEl = sectionEl.createDiv({ cls: 'mbv-rail' });
+			const railEl = sectionEl.createDiv({ cls: 'views-rail' });
 			railEl.setAttr('role', 'list');
 			railEl.setAttr('aria-label', group.key?.toString() || 'Collection items');
 
@@ -549,7 +510,7 @@ export class CollectionView extends BasesView {
 		if (scrollState) this.restoreScrollState(scrollState, generation);
 		reportPerformance('collection synchronous render', startedAt, {
 			groups: groups.length,
-			mountedCards: this.containerEl.querySelectorAll('.mbv-card').length,
+			mountedCards: this.containerEl.querySelectorAll('.views-card').length,
 			scrollbars: this.scrollbars.size,
 		});
 	}
@@ -565,16 +526,16 @@ export class CollectionView extends BasesView {
 		this.containerEl.toggleClass('media-fit-contain', config.mediaFit === 'contain');
 		this.containerEl.toggleClass('media-fit-cover', config.mediaFit === 'cover');
 		this.containerEl.setCssProps({
-			'--mbv-card-width': `${config.cardWidth}px`,
-			'--mbv-gap': `${config.gap}px`,
-			'--mbv-card-height': `${config.cardHeight}px`,
-			'--mbv-media-share': `${config.mediaShare}%`,
+			'--views-card-width': `${config.cardWidth}px`,
+			'--views-gap': `${config.gap}px`,
+			'--views-card-height': `${config.cardHeight}px`,
+			'--views-media-share': `${config.mediaShare}%`,
 			// A definite height for the media, because a card that grows to fit its
 			// content has no definite height for a percentage to resolve against.
-			'--mbv-media-height': `${Math.round(config.cardHeight * config.mediaShare / 100)}px`,
-			'--mbv-card-radius': config.cardCorners === 'square' ? '0px' : 'var(--radius-l)',
+			'--views-media-height': `${Math.round(config.cardHeight * config.mediaShare / 100)}px`,
+			'--views-card-radius': config.cardCorners === 'square' ? '0px' : 'var(--radius-l)',
 		});
-		this.containerEl.querySelectorAll<HTMLElement>('.mbv-card.has-media').forEach((card) => {
+		this.containerEl.querySelectorAll<HTMLElement>('.views-card.has-media').forEach((card) => {
 			card.toggleClass('is-preview-hidden', config.mediaShare === 0);
 			card.toggleClass('is-content-hidden', config.mediaShare === 100);
 		});
@@ -602,7 +563,7 @@ export class CollectionView extends BasesView {
 	private captureScrollState(): CollectionScrollState {
 		return {
 			vertical: this.containerEl.scrollTop,
-			horizontal: Array.from(this.containerEl.querySelectorAll<HTMLElement>('.mbv-rail'), (rail) => rail.scrollLeft),
+			horizontal: Array.from(this.containerEl.querySelectorAll<HTMLElement>('.views-rail'), (rail) => rail.scrollLeft),
 		};
 	}
 
@@ -610,7 +571,7 @@ export class CollectionView extends BasesView {
 		window.requestAnimationFrame(() => {
 			if (generation !== this.renderGeneration || !this.containerEl.isConnected) return;
 			this.containerEl.scrollTop = state.vertical;
-			this.containerEl.querySelectorAll<HTMLElement>('.mbv-rail').forEach((rail, index) => {
+			this.containerEl.querySelectorAll<HTMLElement>('.views-rail').forEach((rail, index) => {
 				rail.scrollLeft = state.horizontal[index] ?? 0;
 			});
 		});
@@ -664,9 +625,9 @@ export class CollectionView extends BasesView {
 		const pageSize = config.layout === 'grid'
 			? this.gridPageSize(config)
 			: CAROUSEL_PAGE_SIZE;
-		const sentinelEl = railEl.createDiv({ cls: 'mbv-load-more' });
+		const sentinelEl = railEl.createDiv({ cls: 'views-load-more' });
 		const labelEl = sentinelEl.createSpan({
-			cls: 'mbv-load-more-label',
+			cls: 'views-load-more-label',
 			attr: { role: 'status', 'aria-live': 'polite' },
 		});
 		const buttonEl = sentinelEl.createEl('button', { text: 'Load more' });
@@ -804,9 +765,9 @@ export class CollectionView extends BasesView {
 	}
 
 	private renderGroupHeader(sectionEl: HTMLElement, label: string, count: number): void {
-		const headerEl = sectionEl.createDiv({ cls: 'mbv-section-header' });
-		headerEl.createEl('h3', { cls: 'mbv-section-title', text: label });
-		headerEl.createSpan({ cls: 'mbv-section-count', text: String(count), attr: { 'aria-label': `${count} items` } });
+		const headerEl = sectionEl.createDiv({ cls: 'views-section-header' });
+		headerEl.createEl('h3', { cls: 'views-section-title', text: label });
+		headerEl.createSpan({ cls: 'views-section-count', text: String(count), attr: { 'aria-label': `${count} items` } });
 	}
 
 	private renderCard(parentEl: HTMLElement, entry: BasesEntry, context: CollectionRenderContext): HTMLElement {
@@ -814,7 +775,7 @@ export class CollectionView extends BasesView {
 		const title = this.getTitle(entry, config.titleProperty);
 		let icons = context.iconCandidates.get(entry.file.path);
 		if (!icons) {
-			icons = resolveCardIcons(entry, config, context.notebookNavigator);
+			icons = resolveEntryIcons(this.app, entry, config);
 			context.iconCandidates.set(entry.file.path, icons);
 		}
 		const mediaResource = config.mediaProperty ? this.getMediaResource(entry, config.mediaProperty, context.mediaResources) : null;
@@ -827,7 +788,7 @@ export class CollectionView extends BasesView {
 			|| (config.iconPlacement === 'automatic' && Boolean(mediaResource))
 		);
 		const cardEl = parentEl.createEl('article', {
-			cls: 'mbv-card',
+			cls: 'views-card',
 			attr: { role: 'listitem', tabindex: '0', 'aria-label': title },
 		});
 		this.trackCard(entry.file.path, cardEl);
@@ -839,25 +800,25 @@ export class CollectionView extends BasesView {
 		const color = resolveCardColor(entry, config, title, this.app, context.cardPalette, context.cardColors);
 		if (color) {
 			cardEl.addClass('has-card-color');
-			cardEl.setCssProps({ '--mbv-card-color': color });
+			cardEl.setCssProps({ '--views-card-color': color });
 		}
 		if (iconInPreview || config.mediaProperty) {
 			cardEl.addClass('has-media');
 			cardEl.toggleClass('is-preview-hidden', config.mediaShare === 0);
 			cardEl.toggleClass('is-content-hidden', config.mediaShare === 100);
-			const mediaEl = cardEl.createDiv({ cls: 'mbv-card-media' });
+			const mediaEl = cardEl.createDiv({ cls: 'views-card-media' });
 			if (iconInPreview) {
 				mediaEl.addClass('is-icon-preview');
-				renderCollectionIcon(mediaEl.createDiv({ cls: 'mbv-card-preview-icon' }), icons, this.app);
+				renderCollectionIcon(mediaEl.createDiv({ cls: 'views-card-preview-icon' }), icons, this.app);
 			} else {
 				this.renderMedia(mediaEl, entry, mediaResource);
 			}
 		}
 
-		const bodyEl = cardEl.createDiv({ cls: 'mbv-card-body' });
-		const headingEl = bodyEl.createDiv({ cls: 'mbv-card-heading' });
-		if (iconBesideTitle) renderCollectionIcon(headingEl.createSpan({ cls: 'mbv-card-icon' }), icons, this.app);
-		headingEl.createDiv({ cls: 'mbv-card-title', text: title });
+		const bodyEl = cardEl.createDiv({ cls: 'views-card-body' });
+		const headingEl = bodyEl.createDiv({ cls: 'views-card-heading' });
+		if (iconBesideTitle) renderCollectionIcon(headingEl.createSpan({ cls: 'views-card-icon' }), icons, this.app);
+		headingEl.createDiv({ cls: 'views-card-title', text: title });
 		this.renderDetails(bodyEl, entry, context);
 		// Fit mode never caps the body, so it never scrolls; only worth the
 		// layout read when the body is actually capped.
@@ -870,7 +831,7 @@ export class CollectionView extends BasesView {
 
 	private cardEvent(event: Event): { card: HTMLElement; entry: BasesEntry } | null {
 		if (!(event.target instanceof Element)) return null;
-		const card = event.target.closest<HTMLElement>('.mbv-card');
+		const card = event.target.closest<HTMLElement>('.views-card');
 		if (!card || !this.containerEl.contains(card)) return null;
 		const entry = this.entriesByCard.get(card);
 		return entry ? { card, entry } : null;
@@ -939,7 +900,7 @@ export class CollectionView extends BasesView {
 		if (!target || this.cardScrollbars.has(target.card)) return;
 		window.requestAnimationFrame(() => {
 			if (!target.card.isConnected || this.cardScrollbars.has(target.card)) return;
-			const body = target.card.querySelector<HTMLElement>('.mbv-card-body');
+			const body = target.card.querySelector<HTMLElement>('.views-card-body');
 			if (!body || body.scrollHeight - body.clientHeight <= 4) return;
 			const scrollbar = this.addScrollbar(body, target.card, 'vertical');
 			this.cardScrollbars.set(target.card, scrollbar);
@@ -1002,7 +963,7 @@ export class CollectionView extends BasesView {
 		this.retentionObserver = enabled ? new IntersectionObserver((records) => {
 			for (const record of records) {
 				if (!(record.target instanceof HTMLElement)) continue;
-				if (record.target.hasClass('mbv-card-placeholder') && record.isIntersecting) {
+				if (record.target.hasClass('views-card-placeholder') && record.isIntersecting) {
 					this.restoreRetainedCard(record.target);
 				}
 			}
@@ -1049,7 +1010,7 @@ export class CollectionView extends BasesView {
 			this.cardScrollbars.delete(card);
 		}
 		const placeholder = document.createElement('div');
-		placeholder.className = 'mbv-card mbv-card-placeholder';
+		placeholder.className = 'views-card views-card-placeholder';
 		placeholder.setAttribute('aria-hidden', 'true');
 		this.retainedCards.set(placeholder, retained);
 		let placeholders = this.placeholdersByPath.get(retained.entry.file.path);
@@ -1096,14 +1057,14 @@ export class CollectionView extends BasesView {
 	private renderDetails(bodyEl: HTMLElement, entry: BasesEntry, context: CollectionRenderContext): void {
 		if (!context.detailProperties.length) return;
 
-		const detailsEl = bodyEl.createDiv({ cls: 'mbv-card-details' });
+		const detailsEl = bodyEl.createDiv({ cls: 'views-card-details' });
 		for (const { property, displayName } of context.detailProperties) {
 			const value = entry.getValue(property);
 			// False checkboxes and numeric zero are meaningful property values.
 			if (value === null) continue;
-			const rowEl = detailsEl.createDiv({ cls: 'mbv-card-detail' });
-			rowEl.createSpan({ cls: 'mbv-card-detail-label', text: displayName });
-			const valueEl = rowEl.createDiv({ cls: 'mbv-card-detail-value' });
+			const rowEl = detailsEl.createDiv({ cls: 'views-card-detail' });
+			rowEl.createSpan({ cls: 'views-card-detail-label', text: displayName });
+			const valueEl = rowEl.createDiv({ cls: 'views-card-detail-value' });
 			const propertyColorsEnabled = isPropertyColorEnabled(this.plugin.settings, property);
 			renderPropertyValue(valueEl, value, {
 				app: this.app,
@@ -1127,7 +1088,7 @@ export class CollectionView extends BasesView {
 			return;
 		}
 
-		const fallbackEl = mediaEl.createDiv({ cls: 'mbv-card-media-fallback' });
+		const fallbackEl = mediaEl.createDiv({ cls: 'views-card-media-fallback' });
 		setIcon(fallbackEl, this.iconForExtension(entry.file.extension));
 	}
 

@@ -129,7 +129,7 @@ export class TableColorEnhancer extends Component {
 
 	/** Views' own view roots paint themselves and never need decorating here. */
 	private isOwnView(element: Element): boolean {
-		return element.closest('.tl-root, .mbv-collection-shell, .mbv-kanban, .mbv-heatmap') !== null;
+		return element.closest('.tl-root, .views-collection-shell, .views-kanban, .views-heatmap') !== null;
 	}
 
 	private queueElement(element: Element): void {

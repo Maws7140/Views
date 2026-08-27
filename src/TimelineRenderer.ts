@@ -1,4 +1,5 @@
 import { setIcon, type App, type BasesPropertyId, type Value } from 'obsidian';
+import { renderCollectionIcon } from './collection/appearance';
 import { BasicDateScale, floorToPeriodStart } from './logic/dateScale';
 import { virtualizeItems } from './logic/virtualize';
 import { RenderScheduler } from './performance/RenderScheduler';
@@ -291,7 +292,7 @@ export class TimelineRenderer {
   private readonly handlePointerDownBound = (event: PointerEvent) => {
     if (event.button !== 0 || event.pointerType === 'touch') return;
     const target = event.target as HTMLElement | null;
-    if (target?.closest('.tl-bar, .tl-dot, .tl-bar-annex, .tl-lane-head, .tl-toolbar, .mbv-scrollbar')) return;
+    if (target?.closest('.tl-bar, .tl-dot, .tl-bar-annex, .tl-lane-head, .tl-toolbar, .views-scrollbar')) return;
     const startX = event.clientX;
     const startY = event.clientY;
     const startScrollLeft = this.scrollAreaEl.scrollLeft;
@@ -784,7 +785,10 @@ export class TimelineRenderer {
           .map((property) => `${property.property}=${property.value == null ? '' : String(property.value)}`)
           .join('');
       const isDot = item.endTs === undefined || item.endTs === null;
-      return [item.title, item.color ?? '', String(item.done), String(isDot), String(trackHeight), properties].join(' ');
+      // The icons take part: a folder icon can change without the note itself
+      // changing, and a bar that keeps its old DOM would keep the old glyph.
+      const icons = (item.icons ?? []).join(',');
+      return [item.title, item.color ?? '', String(item.done), String(isDot), String(trackHeight), properties, icons].join(' ');
   }
 
   /**
@@ -914,6 +918,11 @@ export class TimelineRenderer {
   }
 
   private renderBarLead(contentEl: HTMLElement, item: TimelineItem): void {
+      // The icon leads, so a bar reads the way a Collection card does: icon,
+      // then the completion tick, then the title.
+      if (item.icons?.length) {
+          renderCollectionIcon(contentEl.createSpan({ cls: 'tl-bar-icon' }), item.icons, this.app);
+      }
       if (item.done === undefined) return;
       const checkbox = contentEl.createEl('input', {
           type: 'checkbox',

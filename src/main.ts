@@ -1,5 +1,6 @@
-import { Plugin } from 'obsidian';
+import { Notice, Plugin } from 'obsidian';
 import { BaseViewTabsEnhancer } from './base-tabs/BaseViewTabsEnhancer';
+import { runViewTypeMigration } from './migrations/runViewTypeMigration';
 import { TimelinePluginSettingTab } from './settings/PluginSettingsTab';
 import { DEFAULT_SETTINGS, migrateSettings, ViewsPluginSettings } from './settings/settings';
 import { TableColorEnhancer } from './table-colors/TableColorEnhancer';
@@ -16,7 +17,14 @@ export default class ViewsPlugin extends Plugin {
 	async onload(): Promise<void> {
 		await this.loadSettings();
 
-		if (VIEW_DEFINITIONS.map((definition) => definition.register(this)).some((registered) => !registered)) {
+		const registrations = VIEW_DEFINITIONS.map((definition) => {
+			try {
+				return definition.register(this) ? 'ok' : 'refused';
+			} catch (error) {
+				return `threw: ${error instanceof Error ? error.message : String(error)}`;
+			}
+		});
+		if (registrations.some((result) => result !== 'ok')) {
 			console.warn('[Views] Bases is not enabled in this vault.');
 		}
 		this.viewTabs = new BaseViewTabsEnhancer(this.app, () => this.settings);
@@ -29,6 +37,27 @@ export default class ViewsPlugin extends Plugin {
 		);
 		this.addChild(this.tableColors);
 		this.addSettingTab(new TimelinePluginSettingTab(this.app, this));
+
+		if (!this.settings.viewTypeMigrationDone) await this.migrateBaseFileViewTypes();
+	}
+
+	/**
+	 * One-time sweep that rewrites `.base` files still carrying a pre-rename
+	 * view type id (`more-bases-*`, or the older `bases-timeline-view`) to the
+	 * current `views-*` id, so a base saved before this plugin's internal
+	 * rename keeps showing its view instead of silently losing it. Guarded by
+	 * `settings.viewTypeMigrationDone` so it only ever scans the vault once; a
+	 * failure here must not stop the rest of onload.
+	 */
+	private async migrateBaseFileViewTypes(): Promise<void> {
+		try {
+			await runViewTypeMigration(this.app.vault, (message) => new Notice(message));
+		} catch (error) {
+			console.error('[Views] View-type migration failed.', error);
+			return;
+		}
+		this.settings.viewTypeMigrationDone = true;
+		await this.persistSettings();
 	}
 
 	async loadSettings(): Promise<void> {

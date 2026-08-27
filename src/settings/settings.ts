@@ -25,6 +25,8 @@ export interface ViewsPluginSettings {
 	 * "Done" on Priority.
 	 */
 	propertyValueColorOverrides: Record<string, Record<string, string>>;
+	/** Guards the one-time .base file view-type id migration so it runs once. */
+	viewTypeMigrationDone: boolean;
 }
 
 export const DEFAULT_SETTINGS: ViewsPluginSettings = {
@@ -36,6 +38,7 @@ export const DEFAULT_SETTINGS: ViewsPluginSettings = {
 	horizontalViewTabsEnabled: true,
 	timelineViewports: {},
 	propertyValueColorOverrides: {},
+	viewTypeMigrationDone: false,
 };
 
 const LEGACY_KEYS = [

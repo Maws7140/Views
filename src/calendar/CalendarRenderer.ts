@@ -26,6 +26,9 @@ export interface CalendarCallbacks {
 	onSelectDay(key: string | null): void;
 	/** The view owns property rendering, the same way the Raycast rows do. */
 	renderEntry(containerEl: HTMLElement, path: string): void;
+	/** Paints the note's icon through the plugin's one icon path. Draws
+	 * nothing when the view has icons off or the note has none. */
+	renderEntryIcon(containerEl: HTMLElement, path: string): void;
 }
 
 export class CalendarRenderer {
@@ -45,16 +48,16 @@ export class CalendarRenderer {
 		private readonly containerEl: HTMLElement,
 		private readonly callbacks: CalendarCallbacks,
 	) {
-		this.containerEl.addClass('mbv-calendar');
-		this.headerEl = this.containerEl.createDiv({ cls: 'mbv-cal-header' });
-		this.titleEl = this.headerEl.createDiv({ cls: 'mbv-cal-title' });
-		this.navEl = this.headerEl.createDiv({ cls: 'mbv-cal-nav' });
-		this.noticeEl = this.containerEl.createDiv({ cls: 'mbv-cal-notice' });
-		this.bodyEl = this.containerEl.createDiv({ cls: 'mbv-cal-body' });
-		this.weekdaysEl = this.bodyEl.createDiv({ cls: 'mbv-cal-weekdays' });
-		this.gridEl = this.bodyEl.createDiv({ cls: 'mbv-cal-grid' });
-		this.legendEl = this.containerEl.createDiv({ cls: 'mbv-cal-legend' });
-		this.detailEl = this.containerEl.createDiv({ cls: 'mbv-cal-detail' });
+		this.containerEl.addClass('views-calendar');
+		this.headerEl = this.containerEl.createDiv({ cls: 'views-cal-header' });
+		this.titleEl = this.headerEl.createDiv({ cls: 'views-cal-title' });
+		this.navEl = this.headerEl.createDiv({ cls: 'views-cal-nav' });
+		this.noticeEl = this.containerEl.createDiv({ cls: 'views-cal-notice' });
+		this.bodyEl = this.containerEl.createDiv({ cls: 'views-cal-body' });
+		this.weekdaysEl = this.bodyEl.createDiv({ cls: 'views-cal-weekdays' });
+		this.gridEl = this.bodyEl.createDiv({ cls: 'views-cal-grid' });
+		this.legendEl = this.containerEl.createDiv({ cls: 'views-cal-legend' });
+		this.detailEl = this.containerEl.createDiv({ cls: 'views-cal-detail' });
 
 		this.buildNav();
 		this.gridEl.addEventListener('click', this.onGridClick);
@@ -73,16 +76,16 @@ export class CalendarRenderer {
 
 	/** Built once. Only the labels below it change as months are stepped. */
 	private buildNav(): void {
-		const back = this.navEl.createEl('button', { cls: 'mbv-cal-step' });
+		const back = this.navEl.createEl('button', { cls: 'views-cal-step' });
 		setIcon(back, 'lucide-chevron-left');
 		back.setAttr('aria-label', 'Previous month');
 		back.addEventListener('click', () => this.callbacks.onStepMonth(-1));
 
-		const today = this.navEl.createEl('button', { cls: 'mbv-cal-today', text: 'Today' });
+		const today = this.navEl.createEl('button', { cls: 'views-cal-today', text: 'Today' });
 		today.setAttr('aria-label', 'Go to today');
 		today.addEventListener('click', () => this.callbacks.onToday());
 
-		const forward = this.navEl.createEl('button', { cls: 'mbv-cal-step' });
+		const forward = this.navEl.createEl('button', { cls: 'views-cal-step' });
 		setIcon(forward, 'lucide-chevron-right');
 		forward.setAttr('aria-label', 'Next month');
 		forward.addEventListener('click', () => this.callbacks.onStepMonth(1));
@@ -93,12 +96,12 @@ export class CalendarRenderer {
 		if (!model) return;
 		const startedAt = performance.now();
 
-		this.containerEl.style.setProperty('--mbv-cal-cell', `${model.cellSize}px`);
+		this.containerEl.style.setProperty('--views-cal-cell', `${model.cellSize}px`);
 		this.containerEl.toggleClass('has-week-numbers', model.showWeekNumbers);
 
 		this.titleEl.empty();
-		this.titleEl.createSpan({ cls: 'mbv-cal-month-name', text: model.monthLabel });
-		this.titleEl.createSpan({ cls: 'mbv-cal-year', text: model.yearLabel });
+		this.titleEl.createSpan({ cls: 'views-cal-month-name', text: model.monthLabel });
+		this.titleEl.createSpan({ cls: 'views-cal-year', text: model.yearLabel });
 
 		this.noticeEl.toggleClass('is-hidden', !model.notice);
 		this.noticeEl.setText(model.notice);
@@ -132,10 +135,10 @@ export class CalendarRenderer {
 	private renderWeekdays(model: CalendarModel): void {
 		this.weekdaysEl.empty();
 		if (model.showWeekNumbers) {
-			this.weekdaysEl.createDiv({ cls: 'mbv-cal-weeknum is-heading', text: 'W' });
+			this.weekdaysEl.createDiv({ cls: 'views-cal-weeknum is-heading', text: 'W' });
 		}
 		for (const label of model.weekdayLabels) {
-			this.weekdaysEl.createDiv({ cls: 'mbv-cal-weekday', text: label });
+			this.weekdaysEl.createDiv({ cls: 'views-cal-weekday', text: label });
 		}
 	}
 
@@ -143,9 +146,9 @@ export class CalendarRenderer {
 		this.gridEl.empty();
 		let painted = 0;
 		for (const week of model.month.weeks) {
-			const rowEl = this.gridEl.createDiv({ cls: 'mbv-cal-week' });
+			const rowEl = this.gridEl.createDiv({ cls: 'views-cal-week' });
 			if (model.showWeekNumbers) {
-				rowEl.createDiv({ cls: 'mbv-cal-weeknum', text: String(week.number) });
+				rowEl.createDiv({ cls: 'views-cal-weeknum', text: String(week.number) });
 			}
 			for (const day of week.days) {
 				this.renderDay(rowEl, day, model);
@@ -156,7 +159,7 @@ export class CalendarRenderer {
 	}
 
 	private renderDay(rowEl: HTMLElement, day: CalendarDay, model: CalendarModel): void {
-		const cellEl = rowEl.createDiv({ cls: 'mbv-cal-day' });
+		const cellEl = rowEl.createDiv({ cls: 'views-cal-day' });
 		cellEl.dataset.day = day.key;
 		cellEl.toggleClass('is-outside', !day.inMonth);
 		cellEl.toggleClass('is-today', day.isToday);
@@ -170,17 +173,17 @@ export class CalendarRenderer {
 			if (!model.showDetail) cellEl.dataset.path = day.entries[0].path;
 		}
 		cellEl.setAttr('aria-label', describeDay(day));
-		cellEl.createDiv({ cls: 'mbv-cal-number', text: String(day.dayOfMonth) });
+		cellEl.createDiv({ cls: 'views-cal-number', text: String(day.dayOfMonth) });
 
 		if (!model.showMarkers || !day.markers.length) return;
-		const marksEl = cellEl.createDiv({ cls: 'mbv-cal-marks' });
+		const marksEl = cellEl.createDiv({ cls: 'views-cal-marks' });
 		for (const marker of day.markers) {
-			const dotEl = marksEl.createDiv({ cls: 'mbv-cal-dot' });
+			const dotEl = marksEl.createDiv({ cls: 'views-cal-dot' });
 			dotEl.toggleClass('is-hollow', !marker.filled);
-			if (marker.color) dotEl.style.setProperty('--mbv-cal-dot-color', marker.color);
+			if (marker.color) dotEl.style.setProperty('--views-cal-dot-color', marker.color);
 		}
 		if (day.overflow) {
-			marksEl.createSpan({ cls: 'mbv-cal-more', text: `+${day.overflow}` });
+			marksEl.createSpan({ cls: 'views-cal-more', text: `+${day.overflow}` });
 		}
 	}
 
@@ -196,10 +199,10 @@ export class CalendarRenderer {
 		this.legendEl.toggleClass('is-hidden', !show);
 		if (!show || !range) return;
 
-		this.legendEl.createSpan({ cls: 'mbv-cal-legend-end', text: formatNumber(range.min) });
-		const barEl = this.legendEl.createDiv({ cls: 'mbv-cal-legend-bar' });
+		this.legendEl.createSpan({ cls: 'views-cal-legend-end', text: formatNumber(range.min) });
+		const barEl = this.legendEl.createDiv({ cls: 'views-cal-legend-bar' });
 		barEl.style.backgroundImage = `linear-gradient(to right, ${model.rampColors.join(', ')})`;
-		this.legendEl.createSpan({ cls: 'mbv-cal-legend-end', text: formatNumber(range.max) });
+		this.legendEl.createSpan({ cls: 'views-cal-legend-end', text: formatNumber(range.max) });
 	}
 
 	/**
@@ -212,29 +215,31 @@ export class CalendarRenderer {
 
 		const day = model.selectedKey ? findDay(model.month, model.selectedKey) : null;
 		if (!day) {
-			this.detailEl.createDiv({ cls: 'mbv-cal-detail-empty', text: 'Select a day.' });
+			this.detailEl.createDiv({ cls: 'views-cal-detail-empty', text: 'Select a day.' });
 			return;
 		}
 
-		const headingEl = this.detailEl.createDiv({ cls: 'mbv-cal-detail-heading' });
-		headingEl.createSpan({ cls: 'mbv-cal-detail-date', text: formatLongDate(day.ts) });
+		const headingEl = this.detailEl.createDiv({ cls: 'views-cal-detail-heading' });
+		headingEl.createSpan({ cls: 'views-cal-detail-date', text: formatLongDate(day.ts) });
 		headingEl.createSpan({
-			cls: 'mbv-cal-detail-count',
+			cls: 'views-cal-detail-count',
 			text: day.entries.length === 1 ? '1 note' : `${day.entries.length} notes`,
 		});
 
 		if (!day.entries.length) {
-			this.detailEl.createDiv({ cls: 'mbv-cal-detail-empty', text: 'Nothing on this day.' });
+			this.detailEl.createDiv({ cls: 'views-cal-detail-empty', text: 'Nothing on this day.' });
 			return;
 		}
 
-		const listEl = this.detailEl.createDiv({ cls: 'mbv-cal-detail-list' });
+		const listEl = this.detailEl.createDiv({ cls: 'views-cal-detail-list' });
 		for (const entry of day.entries) {
-			const itemEl = listEl.createDiv({ cls: 'mbv-cal-detail-item' });
+			const itemEl = listEl.createDiv({ cls: 'views-cal-detail-item' });
 			itemEl.dataset.path = entry.path;
 			itemEl.tabIndex = 0;
-			itemEl.createDiv({ cls: 'mbv-cal-detail-title', text: entry.title });
-			this.callbacks.renderEntry(itemEl.createDiv({ cls: 'mbv-cal-detail-props' }), entry.path);
+			const titleEl = itemEl.createDiv({ cls: 'views-cal-detail-title' });
+			this.callbacks.renderEntryIcon(titleEl, entry.path);
+			titleEl.createSpan({ cls: 'views-cal-detail-name', text: entry.title });
+			this.callbacks.renderEntry(itemEl.createDiv({ cls: 'views-cal-detail-props' }), entry.path);
 		}
 	}
 
@@ -247,7 +252,7 @@ export class CalendarRenderer {
 		const model = this.model;
 		if (!model?.showDetail) return;
 		const target = event.target instanceof Element
-			? event.target.closest<HTMLElement>('.mbv-cal-day')
+			? event.target.closest<HTMLElement>('.views-cal-day')
 			: null;
 		const key = target?.dataset.day;
 		if (!key) return;

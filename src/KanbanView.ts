@@ -21,11 +21,10 @@ import {
 import {
 	automaticColorPalette,
 	colorViewOptions,
-	getNotebookNavigatorApi,
 	iconViewOptions,
 	readAppearanceConfig,
 	resolveCardColor,
-	resolveCardIcons,
+	resolveEntryIcons,
 	type CollectionAppearanceConfig,
 } from './collection/appearance';
 import { applyManualOrder, NO_LANE_KEY, partitionGroupsIntoLanes } from './logic/lanes';
@@ -36,7 +35,10 @@ import { ColorAssigner, parseCustomPalette } from './table-colors/palettes';
 import { resolvePropertyValueColor } from './ui/PropertyValueRenderer';
 import type ViewsPlugin from './main';
 
-export const KanbanViewType = 'more-bases-kanban';
+// The wire value written into every .base file that uses this view. It can
+// never change once a vault has one on disk: 'views-kanban' is the
+// permanent id, the same rule `SearchViewType` documents in `SearchView.ts`.
+export const KanbanViewType = 'views-kanban';
 
 /** The card already shows the note's name, so these never render as a chip. */
 const TITLE_PROPERTIES = new Set(['file.name', 'file.basename', 'file.file', 'file.fullname']);
@@ -86,7 +88,7 @@ export class KanbanView extends BasesView {
 		scrollEl: HTMLElement,
 	) {
 		super(controller);
-		this.containerEl = scrollEl.createDiv({ cls: 'mbv-kanban-host' });
+		this.containerEl = scrollEl.createDiv({ cls: 'views-kanban-host' });
 		this.renderer = new KanbanRenderer(this.containerEl, this.app, {
 			resolveCard: (cardId, laneKey) => this.resolveCard(cardId, laneKey),
 			onDrop: (target) => this.handleDrop(target),
@@ -105,7 +107,7 @@ export class KanbanView extends BasesView {
 
 	private resolveTarget(event: Event): EntryTarget | null {
 		const target = event.target instanceof Element
-			? event.target.closest<HTMLElement>('.mbv-kanban-card')
+			? event.target.closest<HTMLElement>('.views-kanban-card')
 			: null;
 		const path = target?.dataset.id;
 		const file = path ? this.app.vault.getAbstractFileByPath(path) : null;
@@ -428,7 +430,7 @@ export class KanbanView extends BasesView {
 			id: entry.file.path,
 			title,
 			laneKey,
-			icons: resolveCardIcons(entry, appearance, getNotebookNavigatorApi(this.app)),
+			icons: resolveEntryIcons(this.app, entry, appearance),
 			properties,
 			// The same colour vocabulary as a Collection card: frontmatter,
 			// automatic, or off, with the view's own palette.
