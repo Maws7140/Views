@@ -80,9 +80,30 @@ export function isExpanded(node: TreeNode, options: Pick<TreeLayoutOptions, 'tog
 	return options.toggled.get(node.chain) ?? node.depth < options.expandToDepth;
 }
 
-export function computeTreeLayout(model: TreeModel, options: TreeLayoutOptions): TreeLayout {
-	if (model.roots.length === 0) return EMPTY_LAYOUT;
+/**
+ * The tree as the diagram actually draws it: collapsed subtrees pruned away,
+ * with the parent links and the child lists both layouts need.
+ *
+ * Shared with `radialTree.ts` rather than written twice. Collapse is the one
+ * rule a diagram adds on top of the model, and two layouts disagreeing about
+ * which nodes exist would be two layouts disagreeing about the tree.
+ */
+export interface VisibleTree {
+	/** Every node that survives pruning, by id. */
+	visible: Map<string, TreeNode>;
+	/** Child ids by parent id, for parents whose children are drawn. */
+	children: Map<string, string[]>;
+	/** Nodes with children in the model that pruning removed. The renderer
+	 * draws a twisty on these and only these. */
+	collapsed: Set<string>;
+	/** Parent id by child id, which is the edge list in reverse. */
+	parentOf: Map<string, string>;
+}
 
+export function pruneToVisible(
+	model: TreeModel,
+	options: Pick<TreeLayoutOptions, 'toggled' | 'expandToDepth'>,
+): VisibleTree {
 	const visible = new Map<string, TreeNode>();
 	const children = new Map<string, string[]>();
 	const collapsed = new Set<string>();
@@ -109,6 +130,14 @@ export function computeTreeLayout(model: TreeModel, options: TreeLayoutOptions):
 			queue.push(child);
 		}
 	}
+
+	return { visible, children, collapsed, parentOf };
+}
+
+export function computeTreeLayout(model: TreeModel, options: TreeLayoutOptions): TreeLayout {
+	if (model.roots.length === 0) return EMPTY_LAYOUT;
+
+	const { visible, children, collapsed, parentOf } = pruneToVisible(model, options);
 
 	const positions = computeTidyTree(
 		{ children, roots: model.roots.map((root) => root.id) },
