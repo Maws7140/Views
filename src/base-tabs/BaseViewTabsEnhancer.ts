@@ -60,8 +60,19 @@ export class BaseViewTabsEnhancer extends Component {
 		this.resizeObserver.disconnect();
 	}
 
+	/**
+	 * Phones get the tabs too.
+	 *
+	 * The first cut of this bailed on `body.is-phone`, which meant the setting
+	 * was on, the header was there, and no tabs ever appeared on a phone: the
+	 * one place the native Views menu is hardest to reach. Nothing about the
+	 * strip needs a mouse. It is keyboard and pointer agnostic, and the width it
+	 * gets on a phone is handled where width is handled everywhere else, in
+	 * `BaseViewTabsController.layoutTabs`, which drops what does not fit into
+	 * the overflow menu and always keeps the active view visible.
+	 */
 	refresh(): void {
-		if (!this.getSettings().horizontalViewTabsEnabled || document.body.hasClass('is-phone')) {
+		if (!this.getSettings().horizontalViewTabsEnabled) {
 			for (const controller of this.controllers.values()) controller.destroy();
 			this.controllers.clear();
 			return;
@@ -72,7 +83,7 @@ export class BaseViewTabsEnhancer extends Component {
 	}
 
 	private handleMutations(records: MutationRecord[]): void {
-		if (!this.getSettings().horizontalViewTabsEnabled || document.body.hasClass('is-phone')) return;
+		if (!this.getSettings().horizontalViewTabsEnabled) return;
 		for (const record of records) {
 			for (const node of Array.from(record.addedNodes)) {
 				if (!(node instanceof HTMLElement)) continue;

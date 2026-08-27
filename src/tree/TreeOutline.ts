@@ -32,6 +32,15 @@ export interface TreeOutlineOptions {
 	/** Ordered icon candidates for a row, from the plugin's one resolver. */
 	iconsOf?: (node: TreeNode) => string[];
 	/**
+	 * Draws a row's property values into the element it is handed, for the
+	 * properties the base's own property list names.
+	 *
+	 * A callback rather than data, so this renderer stays ignorant of Bases
+	 * values, of the colour palette and of how a checkbox is written back: it
+	 * owns rows, and the view owns what a row says.
+	 */
+	renderProperties?: (container: HTMLElement, node: TreeNode) => void;
+	/**
 	 * Rows the user has explicitly toggled, and which way, keyed by
 	 * `TreeNode.chain` rather than by `id`.
 	 *
@@ -202,6 +211,16 @@ export class TreeOutline {
 		if (node.path !== undefined) {
 			label.addClass('is-openable');
 			label.addEventListener('click', () => this.openNote(node.path as string));
+		}
+
+		// Ahead of the count, so the numbers still line up down the right edge.
+		// Built and then dropped if nothing rendered, rather than asking the
+		// view up front whether this row has anything: an empty flex child
+		// still eats its gap, and a note with no values set is common.
+		if (this.options.renderProperties) {
+			const propsEl = row.createDiv({ cls: 'views-tree-props' });
+			this.options.renderProperties(propsEl, node);
+			if (propsEl.childElementCount === 0) propsEl.remove();
 		}
 
 		if (this.options.showCounts && node.kind === 'container') {

@@ -1,12 +1,14 @@
-import { BasesEntry, BasesPropertyId, BasesView, QueryController, ViewOption } from 'obsidian';
+import { BasesEntry, BasesPropertyId, BasesView, BooleanValue, QueryController, ViewOption } from 'obsidian';
 import { buildTreeModel, type TreeGroup, type TreeModel, type TreeNode } from './tree/treeModel';
 import { resolveNestLevels } from './tree/treeLevels';
 import { TreeOutline } from './tree/TreeOutline';
 import { TreeCanvas } from './tree/TreeCanvas';
 import type { TreeOrientation } from './graph/tidyTree';
 import { iconViewOptions, readAppearanceConfig, resolveEntryIcons } from './collection/appearance';
-import { isPropertyColorEnabled } from './settings/settings';
-import { resolveColorPalette, stableColor } from './table-colors/palettes';
+import { isPropertyColorEnabled, overrideColorsForProperty } from './settings/settings';
+import { ColorAssigner, resolveColorPalette, stableColor } from './table-colors/palettes';
+import { renderPropertyValue } from './ui/PropertyValueRenderer';
+import { writeBooleanProperty } from './ui/writeBooleanProperty';
 import type ViewsPlugin from './main';
 
 // The wire value written into every .base file that uses this view. It can
@@ -229,6 +231,17 @@ export class TreeView extends BasesView {
 						placeholder: 'What colors a row',
 					},
 					{
+						// The same key `CollectionView` and `SearchView` use, so a
+						// user who turns value colours off in one view is turning
+						// off the same thing here. Only the property chips answer
+						// to it; `Type property` colours the label and is its own
+						// control.
+						displayName: 'Property value colors',
+						type: 'toggle',
+						key: 'propertyValueColors',
+						default: true,
+					},
+					{
 						displayName: 'Show counts',
 						type: 'toggle',
 						key: 'showCounts',
@@ -297,12 +310,13 @@ export class TreeView extends BasesView {
 		const expandToDepth = this.numberOption('expandToDepth', DEFAULT_EXPAND_DEPTH);
 		const colorOf = this.colorResolver(entries, typeProperty);
 		const iconsOf = this.iconResolver(entries, appearance);
+		const renderProperties = this.propertyRenderer(entries);
 
 		const mode = this.layoutMode();
 		const switched = this.ensureRenderer(mode);
 
 		if (this.outline !== null) {
-			this.outline.update(model, { showCounts, expandToDepth, colorOf, iconsOf, toggled: this.toggled });
+			this.outline.update(model, { showCounts, expandToDepth, colorOf, iconsOf, renderProperties, toggled: this.toggled });
 		}
 		if (this.canvas !== null) {
 			// A mode switch arrives with no framing of its own, so the diagram
@@ -443,6 +457,85 @@ export class TreeView extends BasesView {
 			if (value === null || value.length === 0) return null;
 			return overrides[value] ?? stableColor(value, palette);
 		};
+	}
+
+	/**
+	 * Draws the properties the base's own property list names, on the rows that
+	 * have them.
+	 *
+	 * The base's list rather than an option of this view's, which is the whole
+	 * point: the tree used to ignore it, so adding a property in the Bases
+	 * property picker changed every other view and left this one bare. A
+	 * container standing for a value has no note to read, so it gets nothing;
+	 * one that resolved onto a note (a folder note, a `class` hub) is a note row
+	 * and gets the same chips as any other.
+	 *
+	 * The colour context is built exactly the way `CollectionView` and
+	 * `SearchView` build theirs, one assigner per render with the user's
+	 * explicit overrides reserved first, so a value keeps the colour it has in a
+	 * table or on a card.
+	 */
+	private propertyRenderer(entries: BasesEntry[]): ((container: HTMLElement, node: TreeNode) => void) | undefined {
+		// A note row already shows its own name as the label, so a `file.name`
+		// column would print it twice on every row. Same call
+		// `CollectionView.createRenderContext` makes about its title property.
+		const properties = this.config.getOrder().filter((property) => String(property) !== 'file.name');
+		if (properties.length === 0) return undefined;
+
+		const entryByPath = new Map<string, BasesEntry>();
+		for (const entry of entries) entryByPath.set(entry.file.path, entry);
+
+		const palette = this.valuePalette();
+		const colors = palette ? new ColorAssigner(palette) : undefined;
+		const enabled = new Map<BasesPropertyId, boolean>();
+		for (const property of properties) {
+			enabled.set(property, palette !== undefined && isPropertyColorEnabled(this.plugin.settings, property));
+		}
+		// Reserved before anything else resolves, so the automatic picker never
+		// lands a different value on a colour the user already chose for it.
+		if (colors) {
+			for (const property of properties) {
+				if (!enabled.get(property)) continue;
+				for (const hex of overrideColorsForProperty(this.plugin.settings.propertyValueColorOverrides, property)) {
+					colors.reserve(property, hex);
+				}
+			}
+		}
+
+		return (container, node) => {
+			if (node.path === undefined) return;
+			const entry = entryByPath.get(node.path);
+			if (!entry) return;
+			for (const property of properties) {
+				const value = entry.getValue(property);
+				if (value === null || value === undefined) continue;
+				// An unset boolean is still a checkbox to click, not a blank to
+				// skip the way an empty text or date property is.
+				const isBoolean = value instanceof BooleanValue;
+				if (!isBoolean && !value.toString().trim()) continue;
+				const cellEl = container.createDiv({ cls: 'views-tree-prop' });
+				const colorsEnabled = enabled.get(property) === true;
+				renderPropertyValue(cellEl, value, {
+					app: this.app,
+					property,
+					displayName: this.config.getDisplayName(property),
+					valueColorPalette: colorsEnabled ? palette : undefined,
+					valueColors: colorsEnabled ? colors : undefined,
+					valueColorOverrides: colorsEnabled ? this.plugin.settings.propertyValueColorOverrides : undefined,
+					onBooleanChange: property.startsWith('note.')
+						? (checked) => writeBooleanProperty(this.app, entry, property, checked)
+						: undefined,
+				});
+			}
+		};
+	}
+
+	/** Undefined when value colours are off, either for this view or for the
+	 * whole plugin, which is what leaves every chip on the theme's own surface. */
+	private valuePalette(): string[] | undefined {
+		if (this.config.get('propertyValueColors') === false) return undefined;
+		if (!this.plugin.settings.tableColorsEnabled) return undefined;
+		return resolveColorPalette(this.plugin.settings.colorPack, this.plugin.settings.customPalette);
 	}
 
 	private iconResolver(entries: BasesEntry[], appearance: ReturnType<typeof readAppearanceConfig>): (node: TreeNode) => string[] {

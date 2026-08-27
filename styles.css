@@ -2191,6 +2191,29 @@
   }
 }
 
+/* Phones. The Base header on a phone is a fraction of the width it has on a
+   desktop, and a labelled tab eats most of it, so a labelled strip would show
+   one tab and an overflow menu holding everything else, which is the native
+   Views menu with extra steps. Icon-only tabs fit five or six in the same
+   space; every one keeps its name as its `aria-label` and its `title`, and
+   `layoutTabs` measures whatever width the CSS leaves, so the overflow
+   accounting follows this rather than fighting it. */
+body.is-phone .views-view-tab-label {
+  display: none;
+}
+
+body.is-phone .views-view-tab {
+  max-width: none;
+  padding-inline: var(--size-4-1);
+}
+
+/* Wide enough to stay a tap target rather than a pixel-hunt. */
+body.is-phone .views-view-tab,
+body.is-phone .views-view-tabs-more {
+  height: 30px;
+  min-width: 30px;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .views-view-tab,
   .views-view-tabs-more {
@@ -3641,6 +3664,38 @@
 /* A container row names a value, not a file, so it reads as structure. */
 .views-tree-row[data-kind='container'] > .views-tree-label {
   font-weight: var(--font-medium, 500);
+}
+
+/* The base's own property list, drawn on a note row between the label and the
+   count. Shrinks before the label does and clips rather than wrapping, so a
+   row stays one line however many properties the base carries: the tree's
+   shape is the point, and a row that grows to three lines destroys it. */
+.views-tree-props {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--size-4-2, 8px);
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+
+.views-tree-prop {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 200px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* A list value already lays itself out as a row of pills; keep it on one line
+   here rather than letting it stack the way a card lets it. */
+.views-tree-prop .views-property-value {
+  flex-wrap: nowrap;
+  overflow: hidden;
 }
 
 .views-tree-count {
