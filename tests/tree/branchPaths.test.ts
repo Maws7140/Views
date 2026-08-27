@@ -20,6 +20,15 @@ test('a branch starts and ends on the node edge, not at its centre', () => {
 	assert.deepEqual(curve.end, { x: 90, y: 0 });
 });
 
+test('insets that would cross are shrunk rather than drawing the branch backwards', () => {
+	// A 190-wide pill whose child sits 150 away: both insets together are more
+	// than the run between them, and without the squeeze the start lands past
+	// the end and the branch is drawn in reverse.
+	const curve = branchCurve(anchor(0, 0, 0, 95), anchor(150, 0, 0, 95));
+	assert.ok(curve.start.x < curve.end.x, 'the branch was drawn backwards');
+	assert.ok(curve.start.x > 0 && curve.end.x < 150, 'the ends left their own nodes');
+});
+
 test('two nodes at the same point give a degenerate curve rather than NaN', () => {
 	const curve = branchCurve(anchor(5, 5, 0, 12), anchor(5, 5, Math.PI, 12));
 	for (const point of [curve.start, curve.control1, curve.control2, curve.end]) {

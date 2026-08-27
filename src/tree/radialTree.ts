@@ -71,11 +71,20 @@ export const RADIAL_TUNING = {
 	minDriftSlice: (24 * Math.PI) / 180,
 	/** Clear space between two node bounds at the same depth, in world units. */
 	collideGap: 8,
-	/** How far a ring may be pushed out to clear its own crowding, as a
-	 * multiple of where it would otherwise sit. Past this the slice is too
-	 * narrow for the labels in it and the honest answer is to collapse
-	 * something, not to fling one generation into the next county. */
-	maxRingScale: 3,
+	/**
+	 * How far a ring may be pushed out to clear its own crowding, in ring gaps
+	 * beyond where it would otherwise sit. Past this the slice is too narrow
+	 * for the labels in it and the honest answer is to collapse something, not
+	 * to fling one generation into the next county.
+	 *
+	 * Counted in gaps rather than as a multiple of the ring's own radius. A
+	 * multiple caps the first ring at a few hundred units and the fifth at a
+	 * few thousand, which is backwards: clearance is an absolute distance, so
+	 * the ring that needs the most room to spread a given label is the one
+	 * closest to the centre. The multiplier version left the first ring
+	 * overlapping itself while every ring outside it had room to spare.
+	 */
+	maxExtraRings: 4,
 } as const;
 
 export interface RadialTreeOptions extends Pick<TreeLayoutOptions, 'toggled' | 'expandToDepth'> {
@@ -144,7 +153,7 @@ export function computeRadialTreeLayout(model: TreeModel, options: RadialTreeOpt
 		? model.roots.map((root) => root.id)
 		: children.get(centerId) ?? [];
 
-	const weights = leafWeights(visible, children);
+	const weights = leafWeights(visible, children, parentOf);
 	const placed: RadialPlacedNode[] = [];
 	const byId = new Map<string, RadialPlacedNode>();
 
@@ -317,7 +326,7 @@ function driftedAngle(start: number, end: number, middle: number, wanted: number
 
 /** Deterministic radius offset, up to `nudgeFraction` of a ring either way. */
 function nudge(node: TreeNode, ringGap: number): number {
-	return (hash01(`${node.chain} radius`) - 0.5) * 2 * RADIAL_TUNING.nudgeFraction * ringGap;
+	return (hash01(`${node.chain} :: radius`) - 0.5) * 2 * RADIAL_TUNING.nudgeFraction * ringGap;
 }
 
 /**
@@ -384,15 +393,28 @@ function dealToFans(
  * single children needs no more sky than one leaf does, and counting
  * descendants would hand it as much room as a wide shallow branch.
  *
- * Post-order over the pruned tree, iteratively.
+ * Pre-order from the roots, then folded in reverse, which is what guarantees
+ * every child is resolved before its parent asks for it. The first cut seeded
+ * the walk from every visible node instead, and since the pruned map lists
+ * parents before children, the children were popped first and every parent was
+ * folded before them: each fell back to a weight of one, so a parent's weight
+ * came out as its number of children and a deep branch counted as a twig. It
+ * was invisible in the drawn map whenever the branches landed in different
+ * fans, since a fan with one branch in it hands over the whole sector either
+ * way.
  */
-function leafWeights(visible: Map<string, TreeNode>, children: Map<string, string[]>): Map<string, number> {
+function leafWeights(
+	visible: Map<string, TreeNode>,
+	children: Map<string, string[]>,
+	parentOf: Map<string, string>,
+): Map<string, number> {
 	const weights = new Map<string, number>();
 	const order: string[] = [];
-	const stack = [...visible.keys()];
-	// Any traversal order works as long as children are resolved before their
-	// parent, so the ids are collected by depth first and then folded in
-	// reverse.
+	// Roots only. A node with no entry in `parentOf` is either a real root or
+	// the centre, and every other node is reached by walking down.
+	const stack = [...visible.keys()].filter((id) => !parentOf.has(id));
+	// `seen` guards against a malformed model looping rather than against the
+	// traversal revisiting: a tree reaches each node once.
 	const seen = new Set<string>();
 	while (stack.length > 0) {
 		const id = stack.pop() as string;
@@ -442,39 +464,99 @@ function assignRadii(placed: RadialPlacedNode[], options: RadialTreeOptions): vo
 
 	const nudgeRoom = RADIAL_TUNING.nudgeFraction * options.ringGap;
 	let previousRadius = 0;
+	let previousReach = 0;
 	for (const depth of [...byDepth.keys()].sort((a, b) => a - b)) {
 		const ring = byDepth.get(depth) as RadialPlacedNode[];
 		const base = depth * options.ringGap;
 		let radius = base;
 
-		if (depth > 0 && ring.length > 1) {
+		// The centre sits at the origin and is not a ring to be spaced: it is
+		// one node at radius zero. Falling through to the general case gave it
+		// a radius of one gap, which nothing drew but which every ring outside
+		// it was then measured from, so the whole map was padded by a phantom
+		// generation.
+		if (depth === 0) {
+			previousRadius = 0;
+			previousReach = ringReach(ring, options);
+			for (const entry of ring) entry.radius = 0;
+			continue;
+		}
+
+		if (ring.length > 1) {
 			ring.sort((a, b) => a.angle - b.angle);
-			for (let index = 1; index < ring.length; index += 1) {
-				const separation = ring[index].angle - ring[index - 1].angle;
+			// The pair either side of the wrap is a neighbour too: the last node
+			// of the ring and the first one are as close as the turn between
+			// them, however far apart their raw angles read.
+			for (let index = 1; index <= ring.length; index += 1) {
+				const previous = ring[index - 1];
+				const current = index === ring.length ? ring[0] : ring[index];
+				if (previous === current) continue;
+				const separation = index === ring.length
+					? Math.PI * 2 - (ring[ring.length - 1].angle - ring[0].angle)
+					: current.angle - previous.angle;
 				if (separation <= 0) continue;
 				// Both ends can be nudged towards each other, so the clearance
 				// has to hold at the worst case rather than at the nominal one.
-				const clearance = boundingRadius(ring[index - 1], options)
-					+ boundingRadius(ring[index], options)
+				const clearance = boundingRadius(previous, options)
+					+ boundingRadius(current, options)
 					+ RADIAL_TUNING.collideGap
 					+ nudgeRoom * 2;
+				// Half a turn or more apart is two nodes on opposite sides of
+				// the map, where the sine stops growing and the formula stops
+				// meaning anything.
+				if (separation >= Math.PI) continue;
 				const needed = clearance / (2 * Math.sin(separation / 2));
-				if (needed > radius) radius = Math.min(needed, base * RADIAL_TUNING.maxRingScale);
+				if (needed > radius) {
+					radius = Math.min(needed, base + RADIAL_TUNING.maxExtraRings * options.ringGap);
+				}
 			}
 		}
 
-		// A ring inside its parent's would draw children behind their own
-		// parents, whatever the crowding said.
-		radius = Math.max(radius, previousRadius + options.ringGap);
+		// Then the radial direction, which the angular pass says nothing about.
+		// A node is drawn at the size of its label, so a ring one gap out from
+		// its parent's can still sit on top of it: two pills 190 wide, one
+		// behind the other along the same radius, need 190 between their
+		// centres and a ring gap of 150 does not provide it. The clearance is
+		// each ring's deepest reach along its own radius, which for a rounded
+		// box is its half-width or its half-height depending on which way it
+		// happens to point.
+		const reach = ringReach(ring, options);
+		radius = Math.max(
+			radius,
+			previousRadius + previousReach + reach + RADIAL_TUNING.collideGap + nudgeRoom * 2,
+			previousRadius + options.ringGap,
+		);
 		previousRadius = radius;
-		for (const entry of ring) {
-			entry.radius = depth === 0 ? 0 : radius + nudge(entry.node, options.ringGap);
-		}
+		previousReach = reach;
+		for (const entry of ring) entry.radius = radius + nudge(entry.node, options.ringGap);
 	}
 }
 
+/** How far the furthest node of a ring reaches along its own radius, which is
+ * what has to clear the ring inside it. */
+function ringReach(ring: readonly RadialPlacedNode[], options: RadialTreeOptions): number {
+	let reach = 0;
+	for (const entry of ring) {
+		const size = sizeOf(entry, options);
+		// The node is a box, so its reach along a given direction is whichever
+		// of the two half-extents that direction meets first. Using the
+		// bounding radius instead would reserve the diagonal of every pill in
+		// every direction, which on a wide flat pill is most of a ring of air.
+		const cos = Math.abs(Math.cos(entry.angle));
+		const sin = Math.abs(Math.sin(entry.angle));
+		const horizontal = cos > 1e-6 ? size.width / 2 / cos : Infinity;
+		const vertical = sin > 1e-6 ? size.height / 2 / sin : Infinity;
+		reach = Math.max(reach, Math.min(horizontal, vertical));
+	}
+	return reach;
+}
+
+function sizeOf(entry: RadialPlacedNode, options: RadialTreeOptions): { width: number; height: number } {
+	return options.sizeOf?.(entry.node) ?? { width: options.ringGap / 2, height: options.ringGap / 2 };
+}
+
 function boundingRadius(entry: RadialPlacedNode, options: RadialTreeOptions): number {
-	const size = options.sizeOf?.(entry.node) ?? { width: options.ringGap / 2, height: options.ringGap / 2 };
+	const size = sizeOf(entry, options);
 	return Math.hypot(size.width, size.height) / 2;
 }
 

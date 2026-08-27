@@ -67,13 +67,24 @@ export function branchCurve(parent: BranchAnchor, child: BranchAnchor): CubicCur
 	}
 
 	const toChild = { x: (child.x - parent.x) / span, y: (child.y - parent.y) / span };
+	// Two insets that together exceed the run would put the start past the end
+	// and draw the branch backwards, which is what a wide pill sitting close to
+	// its child produces. Shrunk in proportion so both ends keep their share of
+	// whatever room there is, leaving a hair of curve rather than an inverted
+	// one. The layout is what should stop this happening at all; this is the
+	// renderer refusing to draw nonsense when it does.
+	const wanted = parent.inset + child.inset;
+	const room = span * 0.9;
+	const squeeze = wanted > room && wanted > 0 ? room / wanted : 1;
+	const parentInset = parent.inset * squeeze;
+	const childInset = child.inset * squeeze;
 	const start = {
-		x: parent.x + toChild.x * parent.inset,
-		y: parent.y + toChild.y * parent.inset,
+		x: parent.x + toChild.x * parentInset,
+		y: parent.y + toChild.y * parentInset,
 	};
 	const end = {
-		x: child.x - toChild.x * child.inset,
-		y: child.y - toChild.y * child.inset,
+		x: child.x - toChild.x * childInset,
+		y: child.y - toChild.y * childInset,
 	};
 
 	const reach = Math.hypot(end.x - start.x, end.y - start.y) * CURVATURE;

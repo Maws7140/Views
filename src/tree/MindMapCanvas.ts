@@ -175,16 +175,27 @@ export class MindMapCanvas {
 
 	private rebuildLayout(): void {
 		this.sizes = new Map();
+		const center = this.centerCandidate();
+		// Memoised, and the memo is what the renderer and the hit test read
+		// later. The layout asks for a size once per node and again for every
+		// clearance comparison in its ring, and resolving a size means asking
+		// the icon resolver whether this note has an icon, which walks the
+		// note's folder chain and can reach Notebook Navigator. Doing that
+		// several times per node per layout is the difference between a mind
+		// map that opens and one that hitches.
 		this.layout = computeRadialTreeLayout(this.model, {
 			orientation: this.options.orientation,
 			ringGap: RING_GAP,
 			toggled: this.options.toggled,
 			expandToDepth: this.options.expandToDepth,
-			sizeOf: (node) => this.sizeOf(node, node.id === this.centerCandidate()),
+			sizeOf: (node) => {
+				const cached = this.sizes.get(node.id);
+				if (cached !== undefined) return cached;
+				const size = this.sizeOf(node, node.id === center);
+				this.sizes.set(node.id, size);
+				return size;
+			},
 		});
-		for (const placed of this.layout.placed) {
-			this.sizes.set(placed.node.id, this.sizeOf(placed.node, placed.depth === 0));
-		}
 		this.assignBranchColors();
 	}
 
