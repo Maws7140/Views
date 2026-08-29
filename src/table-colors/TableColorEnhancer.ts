@@ -24,6 +24,9 @@ const TAG_PROPERTIES = ['file.tags', 'note.tags'];
 const HEADER = '.bases-thead .bases-td';
 const NOTE_PROPERTY = '.metadata-property[data-property-key]';
 const NOTE_VALUE = '.metadata-property-value';
+// The property's name in a note's properties panel, which is where its own
+// context menu opens.
+const NOTE_KEY = '.metadata-property-key';
 const VALUE_PILL = '.multi-select-pill, a.tag';
 // The value itself rather than a wrapper around it, so the chip goes outside it.
 const CHIP_LEAF = 'input, textarea, select, a, img, svg';
@@ -46,6 +49,7 @@ export class TableColorEnhancer extends Component {
 	private readonly toggleButtons = new Map<HTMLElement, HTMLButtonElement>();
 	private readonly menuHeaders = new WeakSet<HTMLElement>();
 	private readonly menuValues = new WeakSet<HTMLElement>();
+	private readonly menuNoteKeys = new WeakSet<HTMLElement>();
 
 	constructor(
 		private readonly app: App,
@@ -413,6 +417,9 @@ export class TableColorEnhancer extends Component {
 		const valueEl = property.querySelector<HTMLElement>(NOTE_VALUE);
 		if (!propertyKey || !valueEl) return 0;
 		const propertyId = this.normalizePropertyId(`note.${propertyKey}`);
+		// Bound before the enabled check, because a property that has no colors yet
+		// is exactly the one whose menu has to offer them.
+		this.bindNotePropertyMenu(property, propertyKey, propertyId);
 		if (!this.isColumnEnabled(propertyId, settings)) {
 			this.clearWithin(valueEl);
 			return 0;
@@ -691,6 +698,64 @@ export class TableColorEnhancer extends Component {
 				.setChecked(enabled)
 				.setSection('action')
 				.onClick(() => void this.toggleColumn(propertyId)));
+	}
+
+	/**
+	 * The same offer a Base's column header makes, made from the note itself.
+	 *
+	 * Until now a property could only be switched on from the settings tab or
+	 * from a table header, so a property met in a note had no way in: its values
+	 * were uncolored, and an uncolored value has no color menu of its own to
+	 * open. The toggle here is that missing entry point, and the per-value items
+	 * below it save the second trip once colors are on.
+	 */
+	private bindNotePropertyMenu(property: HTMLElement, propertyKey: string, propertyId: string): void {
+		const key = property.querySelector<HTMLElement>(NOTE_KEY);
+		if (!key || this.menuNoteKeys.has(key)) return;
+		this.menuNoteKeys.add(key);
+		// Registered on the node Obsidian already listens on, so its own property
+		// menu is built for this event first and these items are appended to it.
+		this.registerDomEvent(key, 'contextmenu', (event) => {
+			const settings = this.getSettings();
+			const enabled = this.isColumnEnabled(propertyId, settings);
+			const menu = Menu.forEvent(event)
+				.addItem((item) => item
+					.setTitle(`Automatic colors for ${propertyKey}`)
+					.setIcon('palette')
+					.setChecked(enabled)
+					.setSection('action')
+					.onClick(() => void this.toggleColumn(propertyId)));
+			if (!enabled) return;
+			for (const seed of this.notePropertySeeds(property)) {
+				const current = getPropertyValueColorOverride(settings.propertyValueColorOverrides, propertyId, seed);
+				menu.addItem((item) => item
+					.setTitle(`Set color: ${seed}`)
+					.setIcon('palette')
+					.setSection('action')
+					.onClick(() => this.openValueColorModal(propertyId, propertyKey, seed, current)));
+			}
+		});
+	}
+
+	/**
+	 * The values this property is currently showing, in the order they appear.
+	 * Capped, because a property holding a long list would otherwise turn its
+	 * menu into a scrolling column of colors.
+	 */
+	private notePropertySeeds(property: HTMLElement): string[] {
+		const valueEl = property.querySelector<HTMLElement>(NOTE_VALUE);
+		if (!valueEl) return [];
+		const sourceValue = this.notePropertySourceValue(property, property.dataset.propertyKey?.trim() ?? '');
+		const values = Array.isArray(sourceValue)
+			? sourceValue
+			: [sourceValue ?? this.renderedValueSeed(valueEl)];
+		const seeds: string[] = [];
+		for (const value of values) {
+			const seed = propertyValueColorSeed(value);
+			if (seed && !seeds.includes(seed)) seeds.push(seed);
+			if (seeds.length === 8) break;
+		}
+		return seeds;
 	}
 
 	private propertyIdForHeader(root: HTMLElement, header: HTMLElement): string {

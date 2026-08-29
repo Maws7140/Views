@@ -1703,6 +1703,16 @@
   color: inherit;
 }
 
+/* A value that happens to be a link is still a value, so it wears the pill the
+   same way a word does. Core draws `a.internal-link` with
+   `text-decoration: var(--link-decoration)`, and a vault that asks for
+   underlined internal links gets them inside the pill too, which is what made a
+   linked property read as a different kind of chip from the one beside it: same
+   surface, same colour, but underlined.
+   `.views-property-pill a` alone ties with `a.internal-link` on specificity and
+   so depends on which stylesheet the app happened to load last. Naming the
+   colour class as well settles it outright. */
+.views-property-pill.has-value-color a,
 .views-property-pill a,
 .views-property-value.is-native a {
   color: inherit;
