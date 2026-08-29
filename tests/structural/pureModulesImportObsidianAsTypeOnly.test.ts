@@ -46,6 +46,10 @@ const PURE_MODULES = [
 	'src/graph/types.ts',
 	'src/settings/settings.ts',
 	'src/table-colors/palettes.ts',
+	'src/logic/cmsSelection.ts',
+	'src/logic/cmsInspector.ts',
+	'src/logic/cmsChangePlan.ts',
+	'src/logic/cmsHistory.ts',
 ];
 
 const OBSIDIAN_IMPORT_LINE_RE = /^\s*import\s+([^;]*?)\s+from\s+['"]obsidian['"]\s*;?\s*$/gm;
