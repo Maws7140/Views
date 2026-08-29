@@ -1,10 +1,19 @@
 import type { ColorPackId } from '../table-colors/palettes';
 import type { TimelineViewportState } from '../types';
+import { deserializeHistoryBatch, serializeHistoryBatch, type SerializedHistoryBatch } from '../logic/cmsHistory';
 
-export const SETTINGS_VERSION = 8;
+export const SETTINGS_VERSION = 9;
 
 /** Remembered viewports are a convenience, not data. Keep the list bounded. */
 const MAX_REMEMBERED_VIEWPORTS = 60;
+
+/**
+ * The CMS view's undo history is real data, not a convenience like a
+ * remembered viewport, so it survives a restart, but it still needs a
+ * ceiling: whichever cap binds first wins, and the newest batch is never
+ * dropped for exceeding it alone (see `pushBatch` in `cmsHistory.ts`).
+ */
+export const CMS_HISTORY_CAPS = { maxBatches: 20, maxChanges: 5000 };
 
 export interface ViewsPluginSettings {
 	settingsVersion: number;
@@ -27,6 +36,10 @@ export interface ViewsPluginSettings {
 	propertyValueColorOverrides: Record<string, Record<string, string>>;
 	/** Guards the one-time .base file view-type id migration so it runs once. */
 	viewTypeMigrationDone: boolean;
+	/** The CMS view's applied-batch history, newest first, in the JSON-safe
+	 * form `serializeHistoryBatch` produces: see that function for why the
+	 * `MISSING` sentinel cannot be stored as-is. */
+	cmsHistory: SerializedHistoryBatch[];
 }
 
 export const DEFAULT_SETTINGS: ViewsPluginSettings = {
@@ -39,6 +52,7 @@ export const DEFAULT_SETTINGS: ViewsPluginSettings = {
 	timelineViewports: {},
 	propertyValueColorOverrides: {},
 	viewTypeMigrationDone: false,
+	cmsHistory: [],
 };
 
 const LEGACY_KEYS = [
@@ -125,6 +139,35 @@ export function migrateSettings(raw: unknown): { settings: ViewsPluginSettings; 
 		}
 		if (JSON.stringify(validated) !== JSON.stringify(overrides)) changed = true;
 		settings.propertyValueColorOverrides = validated;
+	}
+	{
+		const cmsHistory = settings.cmsHistory;
+		if (!Array.isArray(cmsHistory)) {
+			settings.cmsHistory = [];
+			changed = true;
+		} else {
+			// Deserializing and re-serializing drops anything that does not
+			// round-trip cleanly (a hand-edited file, an older or newer
+			// shape), the same "validate by rebuilding" approach the other
+			// fields in this function already take.
+			const valid = cmsHistory
+				.map((raw) => deserializeHistoryBatch(raw))
+				.filter((batch): batch is NonNullable<typeof batch> => batch !== null);
+			// Batches are already stored newest-first (`pushBatch` always
+			// prepends), so pruning here just re-applies the same caps from
+			// the front, in case an older build wrote more than these allow.
+			const kept: typeof valid = [];
+			let totalChangeCount = 0;
+			for (const batch of valid) {
+				if (kept.length >= CMS_HISTORY_CAPS.maxBatches) break;
+				if (kept.length > 0 && totalChangeCount + batch.changes.length > CMS_HISTORY_CAPS.maxChanges) break;
+				kept.push(batch);
+				totalChangeCount += batch.changes.length;
+			}
+			const reserialized = kept.map((batch) => serializeHistoryBatch(batch));
+			if (JSON.stringify(reserialized) !== JSON.stringify(cmsHistory)) changed = true;
+			settings.cmsHistory = reserialized;
+		}
 	}
 	return { settings, changed };
 }

@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { describeBatch, invertBatch, pushBatch, type HistoryBatch } from '../../src/logic/cmsHistory';
+import {
+	deserializeHistoryBatch,
+	describeBatch,
+	invertBatch,
+	pushBatch,
+	serializeHistoryBatch,
+	type HistoryBatch,
+} from '../../src/logic/cmsHistory';
 import { MISSING } from '../../src/logic/cmsChangePlan';
 import type { BasesPropertyId } from 'obsidian';
 
@@ -59,6 +66,26 @@ test('describeBatch reports the note count and a relative time', () => {
 	const description = describeBatch(b, 12 * 60 * 1000);
 	assert.match(description, /3 notes/);
 	assert.match(description, /12 minutes ago/);
+});
+
+test('serializeHistoryBatch and deserializeHistoryBatch round-trip a batch through a JSON boundary, MISSING included', () => {
+	const original = batch('1', 1000, 1);
+	original.changes[0].before = MISSING;
+	original.changes[0].after = 'Published';
+
+	// The literal JSON round trip: a symbol cannot survive this on its own,
+	// which is exactly what the serializer exists to work around.
+	const json = JSON.parse(JSON.stringify(serializeHistoryBatch(original)));
+	const restored = deserializeHistoryBatch(json);
+
+	assert.ok(restored);
+	assert.deepEqual(restored, original);
+});
+
+test('deserializeHistoryBatch rejects a value that does not look like a batch, rather than throwing', () => {
+	assert.equal(deserializeHistoryBatch(null), null);
+	assert.equal(deserializeHistoryBatch({}), null);
+	assert.equal(deserializeHistoryBatch({ id: '1', label: 'x', appliedAt: 0, changes: [{ path: 'a.md' }] }), null);
 });
 
 test('describeBatch counts distinct notes, not distinct changes', () => {

@@ -816,6 +816,44 @@
   gap: var(--size-2-2);
 }
 
+.views-cms-history-panel .modal-content {
+  padding: 20px;
+  max-width: 480px;
+  max-height: 70vh;
+  overflow-y: auto;
+}
+
+.views-cms-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-2-2);
+}
+
+.views-cms-history-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-4-3);
+  padding: var(--size-2-3) var(--size-2-3);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+}
+
+.views-cms-history-desc {
+  min-width: 0;
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.views-cms-history-undo {
+  flex: none;
+  padding: var(--size-2-1) var(--size-4-3);
+  font-size: var(--font-ui-smaller);
+}
+
 .tl-calendar-header {
   display: flex;
   align-items: center;

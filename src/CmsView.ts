@@ -45,15 +45,25 @@ import {
 	type PlannableRow,
 } from './logic/cmsChangePlan';
 import type { CmsInspectorRow } from './logic/cmsInspector';
+import {
+	deserializeHistoryBatch,
+	invertBatch,
+	pushBatch,
+	serializeHistoryBatch,
+	type HistoryBatch,
+} from './logic/cmsHistory';
 import { CmsPropertyPanel, type CmsPropertyPanelDeps } from './cms/CmsPropertyPanel';
 import { CmsPreviewModal } from './cms/CmsPreviewModal';
-import { isPropertyColorEnabled, overrideColorsForProperty } from './settings/settings';
+import { CmsHistoryPanel } from './cms/CmsHistoryPanel';
+import { applyChangePlan, type CmsApplyResult } from './cms/CmsApplier';
+import { CMS_HISTORY_CAPS, isPropertyColorEnabled, overrideColorsForProperty } from './settings/settings';
 import { ColorAssigner, parseCustomPalette, resolveColorPalette } from './table-colors/palettes';
 import { renderPropertyValue } from './ui/PropertyValueRenderer';
 import { showFileMenu } from './ui/EntryInteractions';
 import { writeBooleanProperty } from './ui/writeBooleanProperty';
 import { readRawFrontmatter } from './ui/writeProperty';
 import { RenderScheduler } from './performance/RenderScheduler';
+import { TaskNotesBridge } from './integrations/TaskNotesBridge';
 import type ViewsPlugin from './main';
 
 /**
@@ -116,6 +126,7 @@ export class CmsView extends BasesView {
 			onOpenProperties: () => this.openProperties(),
 			onClearSelection: () => this.setSelection(clear()),
 			onSelectAllMatching: () => this.setSelection(selectAll(this.allMatchingPaths)),
+			onOpenHistory: () => this.openHistory(),
 			onColumnWidthChange: (change) => this.persistColumnWidth(change),
 		});
 		this.register(this.plugin.onPropertyColorSettingsChanged(() => this.onDataUpdated()));
@@ -476,15 +487,72 @@ export class CmsView extends BasesView {
 		}).open();
 	}
 
-	/**
-	 * `CmsApplier` is the plan's next step (settings v9 history, undo). Until
-	 * it lands, Apply is reachable and previewable end to end but does not
-	 * yet write anything, which is safer than wiring a half-finished writer
-	 * into the one button in this view that is allowed to touch the vault.
-	 */
 	private applyPlan(plan: ChangePlan): void {
-		void plan;
-		new Notice('Applying is not wired up yet.');
+		if (!plan.changes.length) {
+			new Notice('Nothing to apply.');
+			return;
+		}
+		void this.runApply(plan);
+	}
+
+	/**
+	 * The one call site in this view that reaches `CmsApplier`. Runs through
+	 * TaskNotes when the note it touches is one it manages, the same routing
+	 * `writeProperty` already gives a Kanban drag, so a bulk edit does not
+	 * silently skip TaskNotes' own completion stamps and automations.
+	 */
+	private async runApply(plan: ChangePlan): Promise<void> {
+		const taskNotes = TaskNotesBridge.resolve(this.app);
+		let result: CmsApplyResult;
+		try {
+			result = await applyChangePlan(this.app, plan, taskNotes);
+		} catch (error) {
+			console.error('[Views] CMS apply failed', error);
+			new Notice('Applying the change failed. See the console for details.');
+			return;
+		}
+		await this.recordHistory(result.batch);
+		new Notice(this.describeApplyResult(result));
+	}
+
+	private describeApplyResult(result: CmsApplyResult): string {
+		const noteCount = new Set(result.batch.changes.map((change) => change.path)).size;
+		const parts: string[] = [];
+		if (noteCount) parts.push(`${noteCount} note${noteCount === 1 ? '' : 's'} updated`);
+		if (result.conflicts.length) parts.push(`${result.conflicts.length} conflict${result.conflicts.length === 1 ? '' : 's'} skipped`);
+		if (result.errors.length) parts.push(`${result.errors.length} error${result.errors.length === 1 ? '' : 's'}`);
+		return parts.length ? parts.join(', ') : 'Nothing changed.';
+	}
+
+	/** A batch with nothing in it (every change conflicted or errored) is not
+	 * recorded: there would be nothing for `invertBatch` to undo, and an
+	 * empty entry in the history list would only be confusing. Uses
+	 * `persistSettings`, not `saveSettings`, per the plan: writing history
+	 * must not repaint every open view the way a settings-tab save does. */
+	private async recordHistory(batch: HistoryBatch): Promise<void> {
+		if (!batch.changes.length) return;
+		const current = this.readHistory();
+		const next = pushBatch(current, batch, CMS_HISTORY_CAPS);
+		this.plugin.settings.cmsHistory = next.map((entry) => serializeHistoryBatch(entry));
+		await this.plugin.persistSettings();
+	}
+
+	private readHistory(): HistoryBatch[] {
+		return this.plugin.settings.cmsHistory
+			.map((raw) => deserializeHistoryBatch(raw))
+			.filter((batch): batch is HistoryBatch => batch !== null);
+	}
+
+	private openHistory(): void {
+		new CmsHistoryPanel(this.app, {
+			batches: this.readHistory(),
+			now: () => Date.now(),
+			// Undo is a plan like any other: it goes back through the same
+			// preview, so it gets the same conflict detection, and applying
+			// it records its own batch, which is what makes an undo itself
+			// undoable.
+			onUndo: (batch) => this.openPreview(invertBatch(batch)),
+		}).open();
 	}
 
 	// --- File operations, shared with Search/Kanban conventions ---------

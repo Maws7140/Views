@@ -140,6 +140,9 @@ export interface CmsCallbacks {
 	onOpenProperties(): void;
 	onClearSelection(): void;
 	onSelectAllMatching(): void;
+	/** Always reachable, selection or not: history is about what was already
+	 * done, not what is selected right now. */
+	onOpenHistory(): void;
 	onColumnWidthChange?(change: CmsColumnWidthChange): void;
 }
 
@@ -201,6 +204,8 @@ export class CmsRenderer {
 		this.footerEl = this.rootEl.createDiv({ cls: 'views-cms-footer' });
 		this.footerSummaryEl = this.footerEl.createDiv({ cls: 'views-cms-footer-summary' });
 		const actionsEl = this.footerEl.createDiv({ cls: 'views-cms-footer-actions' });
+		const historyBtn = actionsEl.createEl('button', { cls: 'views-cms-footer-btn', text: 'History', attr: { type: 'button' } });
+		historyBtn.addEventListener('click', () => this.callbacks.onOpenHistory());
 		this.footerPropertiesBtn = actionsEl.createEl('button', {
 			cls: 'views-cms-footer-btn mod-cta',
 			text: 'Properties',
