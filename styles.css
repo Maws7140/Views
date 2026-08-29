@@ -626,6 +626,196 @@
   width: 100%;
 }
 
+/* CMS view: property panel and preview modal --------------------------- */
+
+.views-cms-property-panel .modal-content {
+  padding: 20px;
+  max-width: 480px;
+  max-height: 70vh;
+  overflow-y: auto;
+}
+
+.views-cms-panel-hint {
+  margin: 0 0 var(--size-4-3);
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+.views-cms-panel-section {
+  padding: var(--size-4-3) 0;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.views-cms-panel-section:last-child {
+  border-bottom: none;
+}
+
+.views-cms-panel-property-header {
+  display: flex;
+  align-items: center;
+  gap: var(--size-2-2);
+  margin-bottom: var(--size-2-3);
+  font-weight: var(--font-medium);
+}
+
+.views-cms-panel-badge,
+.views-cms-panel-missing {
+  padding: 1px var(--size-2-2);
+  border-radius: var(--radius-s);
+  background-color: var(--background-modifier-border);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-normal);
+}
+
+.views-cms-panel-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--size-2-2);
+  margin-bottom: var(--size-2-3);
+}
+
+.views-cms-panel-value-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--size-2-2);
+  padding: var(--size-2-1) var(--size-2-3);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background-color: var(--background-secondary);
+  color: var(--text-normal);
+  font-size: var(--font-ui-smaller);
+  cursor: pointer;
+}
+
+.views-cms-panel-value-btn:hover:not(:disabled) {
+  background-color: var(--background-modifier-hover);
+}
+
+.views-cms-panel-value-btn:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.views-cms-panel-value-count {
+  color: var(--text-faint);
+}
+
+.views-cms-panel-action-row {
+  display: flex;
+  gap: var(--size-2-2);
+  margin-bottom: var(--size-2-2);
+}
+
+.views-cms-panel-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.views-cms-panel-buttons {
+  display: flex;
+  gap: var(--size-2-2);
+}
+
+.views-cms-panel-btn {
+  padding: var(--size-2-1) var(--size-4-3);
+  font-size: var(--font-ui-smaller);
+}
+
+.views-cms-preview-modal .modal-content {
+  padding: 20px;
+  max-width: 640px;
+  max-height: 75vh;
+  overflow-y: auto;
+}
+
+.views-cms-preview-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--size-4-3);
+  margin-bottom: var(--size-4-3);
+}
+
+.views-cms-preview-counter {
+  padding: var(--size-2-2) var(--size-4-2);
+  border-radius: var(--radius-s);
+  background-color: var(--background-secondary);
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+}
+
+.views-cms-preview-list {
+  max-height: 260px;
+  margin-bottom: var(--size-4-3);
+  overflow-y: auto;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+}
+
+.views-cms-preview-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--size-2-3);
+  padding: var(--size-2-2) var(--size-2-3);
+  font-size: var(--font-ui-smaller);
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.views-cms-preview-row:last-child {
+  border-bottom: none;
+}
+
+.views-cms-preview-row.is-skipped {
+  color: var(--text-muted);
+}
+
+.views-cms-preview-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-normal);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.views-cms-preview-property {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.views-cms-preview-reason {
+  flex: 2 1 auto;
+  color: var(--text-muted);
+}
+
+.views-cms-preview-before,
+.views-cms-preview-after {
+  flex: none;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.views-cms-preview-before {
+  color: var(--text-faint);
+}
+
+.views-cms-preview-arrow {
+  flex: none;
+  color: var(--text-faint);
+}
+
+.views-cms-preview-empty {
+  color: var(--text-muted);
+}
+
+.views-cms-preview-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--size-2-2);
+}
+
 .tl-calendar-header {
   display: flex;
   align-items: center;

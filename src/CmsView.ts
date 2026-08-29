@@ -31,11 +31,28 @@ import {
 	type CollectionAppearanceConfig,
 } from './collection/appearance';
 import { clear, emptySelection, partition, selectAll, selectVisible, setRange, toggle, type CmsSelection } from './logic/cmsSelection';
+import {
+	MISSING,
+	planClear,
+	planCreate,
+	planListAdd,
+	planListRemove,
+	planRemove,
+	planRename,
+	planSet,
+	type ChangePlan,
+	type PlannableRenameRow,
+	type PlannableRow,
+} from './logic/cmsChangePlan';
+import type { CmsInspectorRow } from './logic/cmsInspector';
+import { CmsPropertyPanel, type CmsPropertyPanelDeps } from './cms/CmsPropertyPanel';
+import { CmsPreviewModal } from './cms/CmsPreviewModal';
 import { isPropertyColorEnabled, overrideColorsForProperty } from './settings/settings';
 import { ColorAssigner, parseCustomPalette, resolveColorPalette } from './table-colors/palettes';
 import { renderPropertyValue } from './ui/PropertyValueRenderer';
 import { showFileMenu } from './ui/EntryInteractions';
 import { writeBooleanProperty } from './ui/writeBooleanProperty';
+import { readRawFrontmatter } from './ui/writeProperty';
 import { RenderScheduler } from './performance/RenderScheduler';
 import type ViewsPlugin from './main';
 
@@ -366,16 +383,108 @@ export class CmsView extends BasesView {
 		this.renderer.update(this.buildModel(readAppearanceConfig(this.config)));
 	}
 
-	/**
-	 * The Properties panel is `CmsPropertyPanel`, added in the plan's next
-	 * step (bulk property management planning against `cmsInspector.ts`).
-	 * Stubbed here rather than left unreachable, so the footer's own button
-	 * has something to click while that step is being built and tested
-	 * against a working selection.
-	 */
 	private openProperties(): void {
 		if (this.selection.size === 0) return;
-		new Notice(`${this.selection.size} note${this.selection.size === 1 ? '' : 's'} selected. The Properties panel is not wired up yet.`);
+		const rows: CmsInspectorRow[] = [];
+		for (const path of this.selection) {
+			const entry = this.entriesByPath.get(path);
+			if (!entry) continue;
+			const values = new Map<BasesPropertyId, unknown>();
+			for (const property of this.displayColumns) values.set(property, this.safeValue(entry, property)?.toString() ?? null);
+			rows.push({ path, values });
+		}
+		const deps: CmsPropertyPanelDeps = {
+			properties: this.displayColumns,
+			displayName: (property) => this.config.getDisplayName(property),
+			rows,
+			selectedCount: this.selection.size,
+			planSet: (property, value) => this.planFor(property, (rows) => planSet(rows, property, parsePlainValue(value))),
+			planCreate: (property, value) => this.planFor(property, (rows) => planCreate(rows, property, parsePlainValue(value))),
+			planRemove: (property) => this.planFor(property, (rows) => planRemove(rows, property)),
+			planClear: (property) => this.planFor(property, (rows) => planClear(rows, property)),
+			planRename: (property, toProperty) => this.planRenameFor(property, normalizePropertyId(toProperty)),
+			planListAdd: (property, value) => this.planFor(property, (rows) => planListAdd(rows, property, parsePlainValue(value))),
+			planListRemove: (property, value) => this.planFor(property, (rows) => planListRemove(rows, property, parsePlainValue(value))),
+			onPlan: (plan) => this.openPreview(plan),
+		};
+		new CmsPropertyPanel(this.app, deps).open();
+	}
+
+	/**
+	 * Every property action follows the same shape: resolve a `TFile` per
+	 * selected path (never a cached `BasesEntry`, per the plan's rule that
+	 * an action must survive a note dropping out of the current results),
+	 * read the property's raw frontmatter value, hand the rows to whichever
+	 * pure planner the caller names, and fold in the vault-level skips
+	 * (file gone, not markdown) the planner itself has no way to know about.
+	 */
+	private planFor(property: BasesPropertyId, plan: (rows: PlannableRow[]) => ChangePlan): ChangePlan {
+		const { rows, skipped } = this.resolvePlannableRows(property);
+		const result = plan(rows);
+		return { ...result, skipped: [...result.skipped, ...skipped] };
+	}
+
+	private planRenameFor(fromProperty: BasesPropertyId, toProperty: BasesPropertyId): ChangePlan {
+		const rows: PlannableRenameRow[] = [];
+		const skipped: { path: string; reason: string }[] = [];
+		for (const path of this.selection) {
+			const file = this.fileForPath(path);
+			if (!file) {
+				skipped.push({ path, reason: 'The file could not be found.' });
+				continue;
+			}
+			const current = readRawFrontmatter(this.app, file, fromProperty);
+			const currentTarget = readRawFrontmatter(this.app, file, toProperty);
+			rows.push({
+				path,
+				current: current === undefined ? MISSING : current,
+				currentTarget: currentTarget === undefined ? MISSING : currentTarget,
+			});
+		}
+		const result = planRename(rows, fromProperty, toProperty);
+		return { ...result, skipped: [...result.skipped, ...skipped] };
+	}
+
+	/** Resolves every selected path to a live file and its current raw value
+	 * for one property. A path the vault no longer has, or that resolves to
+	 * something other than a markdown note, is reported as a skip rather
+	 * than silently dropped, so the preview accounts for every selected
+	 * note somewhere. */
+	private resolvePlannableRows(property: BasesPropertyId): { rows: PlannableRow[]; skipped: { path: string; reason: string }[] } {
+		const rows: PlannableRow[] = [];
+		const skipped: { path: string; reason: string }[] = [];
+		for (const path of this.selection) {
+			const file = this.fileForPath(path);
+			if (!file) {
+				skipped.push({ path, reason: 'The file could not be found.' });
+				continue;
+			}
+			if (file.extension !== 'md') {
+				skipped.push({ path, reason: 'Only markdown notes can be edited.' });
+				continue;
+			}
+			const current = readRawFrontmatter(this.app, file, property);
+			rows.push({ path, current: current === undefined ? MISSING : current });
+		}
+		return { rows, skipped };
+	}
+
+	private openPreview(plan: ChangePlan): void {
+		new CmsPreviewModal(this.app, plan, {
+			onApply: () => this.applyPlan(plan),
+			onCancel: () => { /* Nothing changed; there is nothing to undo. */ },
+		}).open();
+	}
+
+	/**
+	 * `CmsApplier` is the plan's next step (settings v9 history, undo). Until
+	 * it lands, Apply is reachable and previewable end to end but does not
+	 * yet write anything, which is safer than wiring a half-finished writer
+	 * into the one button in this view that is allowed to touch the vault.
+	 */
+	private applyPlan(plan: ChangePlan): void {
+		void plan;
+		new Notice('Applying is not wired up yet.');
 	}
 
 	// --- File operations, shared with Search/Kanban conventions ---------
@@ -439,4 +548,27 @@ export class CmsView extends BasesView {
 		if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
 		return Math.min(max, Math.max(min, value));
 	}
+}
+
+/** A bare property name typed into the panel's "Rename to" field means a
+ * note property, the same shorthand `KanbanView`'s own order list accepts. */
+function normalizePropertyId(property: string): BasesPropertyId {
+	const trimmed = property.trim();
+	return (/^(?:note|file|formula)\./.test(trimmed) ? trimmed : `note.${trimmed}`) as BasesPropertyId;
+}
+
+/**
+ * The panel's inputs are always plain text, but a frontmatter value is
+ * rarely meant to be a string: typing `true` or `42` into "Set to" should
+ * write a boolean or a number, not the literal text, or a bulk edit would
+ * quietly change every affected note's value type. Kept intentionally
+ * narrow (no date or list parsing) since a case this misjudges is a typed
+ * value the user can simply requote; a case a wider parser misjudges is a
+ * bulk write to hundreds of notes.
+ */
+function parsePlainValue(text: string): unknown {
+	if (text === 'true') return true;
+	if (text === 'false') return false;
+	if (text !== '' && Number.isFinite(Number(text))) return Number(text);
+	return text;
 }
