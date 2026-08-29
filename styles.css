@@ -3065,6 +3065,320 @@ body.is-phone .views-canvas-tool .svg-icon {
   font-family: var(--font-interface);
 }
 
+/* ==========================================================================
+   CMS view
+
+   A Base turned into a bulk-management surface rather than a way to look at
+   notes: a selectable table with a sticky header and a sticky footer action
+   bar. Shares Search's subgrid-per-row trick (`.views-ray-row`'s own comment
+   explains why: one track list on the parent grid, every row a subgrid of
+   it, so a value lands in the same column in every row) but does not follow
+   Search's measure-and-freeze pass, since a bulk editor should look the same
+   shape on every render rather than hug whatever text happens to be
+   selected right now; see `CmsRenderer`'s own file banner.
+   ========================================================================== */
+
+.views-cms-host {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+}
+
+.views-cms {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background-color: var(--background-primary);
+}
+
+.views-cms-results {
+  display: grid;
+  position: relative;
+  align-content: start;
+  column-gap: var(--size-4-4);
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--size-4-2);
+}
+
+.views-cms-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  min-width: max-content;
+  align-items: center;
+  padding: var(--size-2-3) var(--size-4-2);
+  border-radius: var(--radius-m);
+  cursor: var(--cursor);
+}
+
+.views-cms.is-compact .views-cms-row {
+  padding: var(--size-2-1) var(--size-4-2);
+}
+
+.views-cms-row:hover {
+  background-color: var(--background-modifier-hover);
+}
+
+/* Selection is a checked box, not hover, so it carries on the surface the
+   same way Search marks its keyboard selection: no accent bar down the edge. */
+.views-cms-row.is-selected,
+.views-cms-row.is-selected:hover {
+  background-color: var(--background-modifier-active-hover, var(--background-modifier-hover));
+}
+
+/* Same mix `.views-kanban-card.has-value-color` uses, so a row's automatic
+   or frontmatter colour reads identically to a Kanban card's. A selected row
+   keeps its own selection tint on top rather than losing the colour, since
+   both are meant to be visible at once. */
+.views-cms-row.has-value-color {
+  background: color-mix(in srgb, var(--views-property-color) 11%, var(--background-primary));
+}
+
+.views-cms-row.has-value-color:hover {
+  background: color-mix(in srgb, var(--views-property-color) 11%, var(--background-modifier-hover));
+}
+
+.views-cms-row.has-value-color.is-selected {
+  background: color-mix(in srgb, var(--views-property-color) 16%, var(--background-modifier-active-hover, var(--background-modifier-hover)));
+}
+
+.views-cms-header {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  min-width: max-content;
+  align-items: center;
+  padding: var(--size-2-3) var(--size-4-2);
+  background-color: var(--background-primary);
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.views-cms-header-cell {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The checkbox column is fixed-width and never gets a resize grip: see
+   `CmsRenderer`'s `CHECKBOX_COLUMN_WIDTH`. */
+.views-cms-checkbox-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.views-cms-row-checkbox,
+.views-cms-header .views-cms-checkbox-cell input {
+  margin: 0;
+  cursor: pointer;
+}
+
+.views-cms-group {
+  grid-column: 1 / -1;
+  padding: var(--size-4-2) var(--size-4-2) var(--size-2-2);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-medium);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.views-cms-group.is-continued {
+  font-style: italic;
+}
+
+.views-cms-notice {
+  grid-column: 1 / -1;
+  padding: var(--size-4-4) var(--size-4-2);
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  text-align: center;
+}
+
+/* One grip per boundary after the title column, absolutely positioned for
+   the same reason `.views-ray-resize-handle` is: the grid has no row
+   template, so a grid-item span cannot cover every row, but an absolutely
+   positioned child of the scroll container travels with the scrolled
+   content on both axes and can. */
+.views-cms-resize-handle {
+  position: absolute;
+  top: 0;
+  width: 8px;
+  transform: translateX(-50%);
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.views-cms-resize-handle::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background-color: transparent;
+}
+
+.views-cms-resize-handle:hover::before {
+  background-color: var(--background-modifier-border-hover, var(--background-modifier-border));
+}
+
+.views-cms-resize-handle.is-dragging::before {
+  background-color: var(--text-faint);
+}
+
+.views-cms-title-cell {
+  display: flex;
+  align-items: baseline;
+  gap: var(--size-4-2);
+  min-width: 0;
+}
+
+.views-cms-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--icon-s);
+  height: var(--icon-s);
+  align-self: center;
+  color: var(--text-muted);
+}
+
+.views-cms-icon svg {
+  width: var(--icon-s);
+  height: var(--icon-s);
+}
+
+.views-cms-icon.is-emoji {
+  font-size: var(--icon-s);
+  line-height: 1;
+}
+
+.views-cms-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-normal);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.views-cms-prop {
+  min-width: 0;
+  max-width: 40ch;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.views-cms-row.has-list {
+  align-items: start;
+}
+
+.views-cms-pagination {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-4-3);
+  padding: var(--size-2-3) var(--size-4-4);
+  border-top: 1px solid var(--background-modifier-border);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.views-cms-pagination.is-visible {
+  display: flex;
+}
+
+.views-cms-page-info {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-3);
+  min-width: 0;
+}
+
+.views-cms-page-auto {
+  color: var(--text-faint);
+  font-style: italic;
+}
+
+.views-cms-page-nav {
+  display: flex;
+  align-items: center;
+  gap: var(--size-2-2);
+}
+
+.views-cms-page-position {
+  color: var(--text-faint);
+}
+
+.views-cms-page-btn {
+  padding: var(--size-2-1) var(--size-2-3);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background-color: var(--background-secondary);
+  color: var(--text-normal);
+  font-size: var(--font-ui-smaller);
+  cursor: pointer;
+}
+
+.views-cms-page-btn:hover:not(:disabled) {
+  background-color: var(--background-modifier-hover);
+}
+
+.views-cms-page-btn:disabled {
+  color: var(--text-faint);
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* The footer stays put whether or not anything is selected, rather than
+   appearing and disappearing with the selection: easier to find with the
+   mouse, and its buttons already grey out on their own (`syncFooter`) when
+   there is nothing to act on. */
+.views-cms-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--size-4-3);
+  padding: var(--size-2-3) var(--size-4-4);
+  border-top: 1px solid var(--background-modifier-border);
+  background-color: var(--background-primary);
+}
+
+.views-cms-footer-summary {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+.views-cms-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--size-2-2);
+}
+
+.views-cms-footer-btn {
+  padding: var(--size-2-1) var(--size-4-3);
+  font-size: var(--font-ui-smaller);
+}
+
 /* Calendar
    ------------------------------------------------------------------------- */
 

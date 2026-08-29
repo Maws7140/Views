@@ -1,4 +1,5 @@
 import { CalendarView, CalendarViewType } from '../CalendarView';
+import { CmsView, CmsViewType } from '../CmsView';
 import { CollectionView, CollectionViewType } from '../CollectionView';
 import { GraphView, GraphViewType } from '../GraphView';
 import { HeatmapView, HeatmapViewType } from '../HeatmapView';
@@ -92,6 +93,16 @@ export const VIEW_DEFINITIONS: readonly ViewDefinition[] = [
 		icon: 'lucide-list-tree',
 		factory: (plugin) => (controller, containerEl) => new TreeView(plugin, controller, containerEl),
 		options: TreeView.getViewOptions,
+	},
+	{
+		type: CmsViewType,
+		name: 'Views · CMS',
+		// Verified present in Obsidian's bundled Lucide set; `grid-3x3`,
+		// `sparkles` and `thermometer` are absent and would have shipped a
+		// blank icon, the same trap `HeatmapView` and `TreeView` note above.
+		icon: 'lucide-list-checks',
+		factory: (plugin) => (controller, containerEl) => new CmsView(plugin, controller, containerEl),
+		options: CmsView.getViewOptions,
 	},
 ];
 
