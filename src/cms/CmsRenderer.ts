@@ -93,6 +93,9 @@ const DEFAULT_COLUMN_WIDTH_REM = 12;
  * more room and giving it a grip would only invite an accidental drag right
  * at the row's most-clicked pixel. */
 const CHECKBOX_COLUMN_WIDTH = 36;
+/** How far a pointer has to travel sideways on a header before the gesture
+ * counts as a column drag rather than a stray click or the start of a pan. */
+const REORDER_DRAG_THRESHOLD_PX = 6;
 
 function clampTitleColumnWidth(width: number): number {
 	return Math.min(MAX_TITLE_COLUMN_WIDTH, Math.max(MIN_TITLE_COLUMN_WIDTH, width));
@@ -143,6 +146,14 @@ export interface CmsCallbacks {
 	 * done, not what is selected right now. */
 	onOpenHistory(): void;
 	onColumnWidthChange?(change: CmsColumnWidthChange): void;
+	/** A property column was dragged to a new place. `fromIndex` indexes
+	 * `model.columns`; `toBoundary` is a *boundary* index in `0..columns.length`,
+	 * where boundary `b` means "immediately before the column currently at `b`"
+	 * and `columns.length` means "at the end". Reporting the boundary rather
+	 * than a destination index keeps the ambiguous cases (dropping a column on
+	 * its own left or right edge, both of which are no-ops) decidable by the
+	 * caller instead of guessed at here. */
+	onColumnOrderChange?(fromIndex: number, toBoundary: number): void;
 }
 
 const EMPTY_MODEL: CmsModel = {
@@ -184,6 +195,12 @@ export class CmsRenderer {
 	private columnWidthsPx: number[] = [];
 	private paddingLeftPx = 0;
 	private gapPx = 0;
+	/** The x offset of each drop boundary, in the scroll container's own
+	 * coordinates. Boundary `i` is the same place resize grip `i` sits, so
+	 * this is filled in by `applyColumnLayout` alongside the grip positions
+	 * rather than recomputed during a drag. */
+	private boundaryLeftsPx: number[] = [];
+	private readonly dropIndicatorEl: HTMLElement;
 	private readonly resizeObserver: ResizeObserver;
 
 	constructor(containerEl: HTMLElement, private readonly callbacks: CmsCallbacks) {
@@ -199,6 +216,9 @@ export class CmsRenderer {
 		this.headerCheckboxEl.addEventListener('click', () => {
 			this.callbacks.onToggleAllOnPage(this.headerCheckboxEl.checked, this.visiblePaths);
 		});
+		this.dropIndicatorEl = document.createElement('div');
+		this.dropIndicatorEl.className = 'views-cms-drop-indicator';
+		this.dropIndicatorEl.setAttribute('aria-hidden', 'true');
 		this.paginationEl = this.rootEl.createDiv({ cls: 'views-cms-pagination' });
 		this.footerEl = this.rootEl.createDiv({ cls: 'views-cms-footer' });
 		this.footerSummaryEl = this.footerEl.createDiv({ cls: 'views-cms-footer-summary' });
@@ -253,6 +273,7 @@ export class CmsRenderer {
 		this.resizeObserver.disconnect();
 		for (const handleEl of this.resizeHandleEls) handleEl.remove();
 		this.resizeHandleEls.length = 0;
+		this.dropIndicatorEl.remove();
 		this.rootEl.remove();
 	}
 
@@ -282,9 +303,11 @@ export class CmsRenderer {
 		for (const child of Array.from(this.headerEl.children).slice(1)) child.remove();
 		const titleCell = this.headerEl.createDiv({ cls: 'views-cms-header-cell', text: this.model.titleLabel });
 		titleCell.addClass('views-cms-title-cell');
-		for (const column of this.model.columns) {
-			this.headerEl.createDiv({ cls: 'views-cms-header-cell', text: column.label });
-		}
+		this.model.columns.forEach((column, index) => {
+			const cellEl = this.headerEl.createDiv({ cls: 'views-cms-header-cell is-reorderable', text: column.label });
+			cellEl.setAttr('title', `${column.label} (drag to move this column)`);
+			cellEl.addEventListener('pointerdown', (event) => this.handleReorderPointerDown(event, index, cellEl));
+		});
 		const allSelected = this.model.totalOnPage > 0 && this.model.selectedOnPage === this.model.totalOnPage;
 		const someSelected = this.model.selectedOnPage > 0 && !allSelected;
 		this.headerCheckboxEl.checked = allSelected;
@@ -298,6 +321,7 @@ export class CmsRenderer {
 		this.visiblePaths = [];
 		this.resultsEl.appendChild(this.headerEl);
 		for (const handleEl of this.resizeHandleEls) this.resultsEl.appendChild(handleEl);
+		this.resultsEl.appendChild(this.dropIndicatorEl);
 
 		const pageSize = this.model.pageSize;
 		const total = this.model.groups.reduce((sum, group) => sum + group.rows.length, 0);
@@ -433,19 +457,26 @@ export class CmsRenderer {
 	private applyColumnLayout(): void {
 		this.resultsEl.style.gridTemplateColumns = this.columnWidthsPx.map((width) => `${width}px`).join(' ');
 		let widthSum = this.columnWidthsPx[0] ?? 0;
+		this.boundaryLeftsPx = [];
 		for (let i = 0; i < this.resizeHandleEls.length; i += 1) {
 			widthSum += this.columnWidthsPx[i + 1] ?? 0;
 			const left = this.paddingLeftPx + widthSum + this.gapPx * (i + 1) + this.gapPx / 2;
 			this.resizeHandleEls[i].style.left = `${left}px`;
+			this.boundaryLeftsPx.push(left);
 		}
 		this.syncResizeHandleHeight();
 	}
 
 	private syncResizeHandleHeight(): void {
 		if (!this.resizeHandleEls.length) return;
+		// Measured with the overlays collapsed, since an overlay already
+		// sized to the old scroll height would keep that height alive and the
+		// measurement would never shrink back.
 		for (const handleEl of this.resizeHandleEls) handleEl.style.height = '0px';
+		this.dropIndicatorEl.style.height = '0px';
 		const height = `${this.resultsEl.scrollHeight}px`;
 		for (const handleEl of this.resizeHandleEls) handleEl.style.height = height;
+		this.dropIndicatorEl.style.height = height;
 	}
 
 	/** One grip per boundary after the title column: title|column-0,
@@ -507,6 +538,81 @@ export class CmsRenderer {
 		this.columnWidthsPx[trackIndex] = index === 0 ? DEFAULT_TITLE_COLUMN_WIDTH : remToPx(DEFAULT_COLUMN_WIDTH_REM);
 		this.applyColumnLayout();
 		this.emitColumnWidthChange(index, null);
+	}
+
+	// --- Column reorder: drag a property header onto a boundary.
+
+	/**
+	 * Deliberately pointer-driven rather than HTML5 drag and drop. The header
+	 * lives inside the same scroll container as the rows, and a native drag
+	 * would give us a drag image of a grid cell plus a `dragover` stream in
+	 * viewport coordinates that still has to be translated back through
+	 * `scrollLeft` anyway, for none of the benefit.
+	 *
+	 * The drag does not begin on `pointerdown`: it waits for
+	 * `REORDER_DRAG_THRESHOLD_PX` of horizontal movement first. Until that
+	 * point nothing is captured and nothing is prevented, so a touch that was
+	 * really a pan of a table wider than the pane still scrolls the way it
+	 * always did, and the browser cancels our pointer stream on its own.
+	 */
+	private handleReorderPointerDown(event: PointerEvent, index: number, cellEl: HTMLElement): void {
+		if (event.button !== 0) return;
+		const startX = event.clientX;
+		let dragging = false;
+
+		const move = (moveEvent: PointerEvent): void => {
+			if (!dragging) {
+				if (Math.abs(moveEvent.clientX - startX) < REORDER_DRAG_THRESHOLD_PX) return;
+				dragging = true;
+				cellEl.setPointerCapture(moveEvent.pointerId);
+				cellEl.addClass('is-reordering');
+				this.dropIndicatorEl.addClass('is-visible');
+			}
+			this.showDropBoundary(this.boundaryForClientX(moveEvent.clientX));
+		};
+		const end = (endEvent: PointerEvent): void => {
+			cellEl.removeEventListener('pointermove', move);
+			cellEl.removeEventListener('pointerup', end);
+			cellEl.removeEventListener('pointercancel', end);
+			if (!dragging) return;
+			cellEl.removeClass('is-reordering');
+			this.dropIndicatorEl.removeClass('is-visible');
+			// `pointercancel` means the gesture was taken over (a scroll, a
+			// system gesture), which is a cancellation and not a drop.
+			if (endEvent.type === 'pointercancel') return;
+			const boundary = this.boundaryForClientX(endEvent.clientX);
+			// Either edge of the column being dragged puts it back exactly
+			// where it started, so neither is worth a config write.
+			if (boundary === index || boundary === index + 1) return;
+			this.callbacks.onColumnOrderChange?.(index, boundary);
+		};
+		cellEl.addEventListener('pointermove', move);
+		cellEl.addEventListener('pointerup', end);
+		cellEl.addEventListener('pointercancel', end);
+	}
+
+	/** Nearest drop boundary to a viewport x. `boundaryLeftsPx` is in the
+	 * scroll container's own coordinates, so the pointer has to be translated
+	 * into them through the container's box and `scrollLeft` before the
+	 * comparison means anything. */
+	private boundaryForClientX(clientX: number): number {
+		const rect = this.resultsEl.getBoundingClientRect();
+		const x = clientX - rect.left + this.resultsEl.scrollLeft;
+		let best = 0;
+		let bestDistance = Number.POSITIVE_INFINITY;
+		for (let i = 0; i < this.boundaryLeftsPx.length; i += 1) {
+			const distance = Math.abs(this.boundaryLeftsPx[i] - x);
+			if (distance >= bestDistance) continue;
+			bestDistance = distance;
+			best = i;
+		}
+		return best;
+	}
+
+	private showDropBoundary(boundary: number): void {
+		const left = this.boundaryLeftsPx[boundary];
+		if (left === undefined) return;
+		this.dropIndicatorEl.style.left = `${left}px`;
 	}
 
 	private emitColumnWidthChange(index: number, width: number | null): void {

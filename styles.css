@@ -3399,6 +3399,41 @@ body.is-phone .views-canvas-tool .svg-icon {
   white-space: nowrap;
 }
 
+/* A property header is draggable to move its column. `touch-action` stays at
+   its default on purpose: the drag only starts after a horizontal threshold
+   (`REORDER_DRAG_THRESHOLD_PX`), so a touch that was really a pan of a table
+   wider than the pane keeps scrolling and the browser cancels the pointer
+   stream itself. */
+.views-cms-header-cell.is-reorderable {
+  cursor: grab;
+  user-select: none;
+}
+
+.views-cms-header-cell.is-reordering {
+  cursor: grabbing;
+  color: var(--text-normal);
+  opacity: 0.6;
+}
+
+/* Positioned exactly where a resize grip sits, and for the same reason it is
+   an absolutely positioned child of the scroll container rather than a grid
+   item: the grid has no row template, so nothing laid out in it can span
+   every row. */
+.views-cms-drop-indicator {
+  position: absolute;
+  top: 0;
+  width: 2px;
+  transform: translateX(-50%);
+  background-color: var(--interactive-accent);
+  pointer-events: none;
+  opacity: 0;
+  z-index: 3;
+}
+
+.views-cms-drop-indicator.is-visible {
+  opacity: 1;
+}
+
 /* The checkbox column is fixed-width and never gets a resize grip: see
    `CmsRenderer`'s `CHECKBOX_COLUMN_WIDTH`. */
 .views-cms-checkbox-cell {
@@ -3505,14 +3540,40 @@ body.is-phone .views-canvas-tool .svg-icon {
   white-space: nowrap;
 }
 
+/* Deliberately no `max-width`, unlike `.views-ray-prop`. Search measures its
+   content and freezes a column to whatever that content needs, so a cap is
+   what stops one long value from producing a 900px column. CMS tracks are
+   explicit pixel widths the user drags, so a cap here would silently override
+   the drag and keep ellipsizing a column the user just widened. The grid
+   track is the only authority on how wide a CMS cell is. */
 .views-cms-prop {
   min-width: 0;
-  max-width: 40ch;
   overflow: hidden;
   color: var(--text-muted);
   font-size: var(--font-ui-smaller);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Compound, not descendant, for the reason the Search block spells out:
+   `renderPropertyValue` puts `views-property-value` on the element it is
+   handed, so the value class and `views-cms-prop` land on the same element
+   and a descendant selector matches nothing. */
+.views-cms-prop.views-property-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Three classes because `.views-property-value.is-list` declares
+   `overflow: visible` and `flex-wrap: wrap`, which would otherwise
+   out-specify `.views-cms-prop` and let a multi-value property spill out of
+   its column instead of stacking inside it. */
+.views-cms-prop.views-property-value.is-list {
+  flex-direction: column;
+  align-items: flex-start;
+  flex-wrap: nowrap;
+  overflow: hidden;
 }
 
 .views-cms-row.has-list {

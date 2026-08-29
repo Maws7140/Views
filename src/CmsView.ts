@@ -128,6 +128,7 @@ export class CmsView extends BasesView {
 			onSelectAllMatching: () => this.setSelection(selectAll(this.allMatchingPaths)),
 			onOpenHistory: () => this.openHistory(),
 			onColumnWidthChange: (change) => this.persistColumnWidth(change),
+			onColumnOrderChange: (fromIndex, toBoundary) => this.persistColumnOrder(fromIndex, toBoundary),
 		});
 		this.register(this.plugin.onPropertyColorSettingsChanged(() => this.onDataUpdated()));
 	}
@@ -577,6 +578,43 @@ export class CmsView extends BasesView {
 	}
 
 	// --- Config plumbing, same conventions as SearchView/KanbanView -----
+
+	/**
+	 * Writes a dragged column order back to the Base's own `order` key, the
+	 * same list `config.getOrder()` reads and the same list the Bases
+	 * properties menu edits, so a reorder made here is the reorder every
+	 * other view of this Base sees. `toBoundary` is a boundary index (see
+	 * `CmsCallbacks.onColumnOrderChange`), which becomes a destination index
+	 * only after the moved column has been spliced out and the slots to its
+	 * right have shifted down by one.
+	 *
+	 * The full `order` is rebuilt slot by slot rather than replaced with the
+	 * display columns alone: `order` also holds the title property, which is
+	 * filtered out of `displayColumns` and has no header to drag, and dropping
+	 * it here would silently remove the title column from the Base for every
+	 * other view.
+	 */
+	private persistColumnOrder(fromIndex: number, toBoundary: number): void {
+		const moved = [...this.displayColumns];
+		const [column] = moved.splice(fromIndex, 1);
+		if (!column) return;
+		moved.splice(toBoundary > fromIndex ? toBoundary - 1 : toBoundary, 0, column);
+
+		const displayed = new Set(this.displayColumns);
+		let cursor = 0;
+		const next = this.config.getOrder().map((property) => {
+			if (!displayed.has(property)) return property;
+			const replacement = moved[cursor];
+			cursor += 1;
+			return replacement ?? property;
+		});
+		this.config.set('order', next);
+		// `config.set` does not itself trigger a data update, and the header
+		// has to repaint now rather than whenever the vault next changes.
+		// `buildModel` re-reads `getOrder()`, so what paints is what was
+		// actually stored, never an optimistic local copy that could disagree.
+		this.onDataUpdated();
+	}
 
 	private persistColumnWidth(change: CmsColumnWidthChange): void {
 		const key = change.kind === 'title' ? this.titleProp : (change.id as string);
