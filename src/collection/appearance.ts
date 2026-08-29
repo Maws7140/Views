@@ -11,6 +11,7 @@ import {
 } from 'obsidian';
 import { ColorAssigner, ColorPackId, isCssColor, normalizeColor, resolveColorPalette, stableColor } from '../table-colors/palettes';
 import { buildIconChain, type FolderIconCandidate } from '../logic/iconChain';
+import { readRawFrontmatter } from '../ui/writeProperty';
 
 export type CollectionColorMode = 'none' | 'property' | 'automatic' | 'property-auto';
 export type AutomaticColorSource = 'title' | 'folder' | 'property';
@@ -334,7 +335,7 @@ export function resolveCardColor(
 	if (config.colorMode === 'property' || config.colorMode === 'property-auto') {
 		const basesValue = config.colorProperty ? entry.getValue(config.colorProperty) : null;
 		const frontmatterValue = config.colorProperty && app
-			? rawFrontmatterValue(app, entry, config.colorProperty)
+			? readRawFrontmatter(app, entry.file, config.colorProperty) ?? null
 			: null;
 		for (const candidate of [basesValue, frontmatterValue]) {
 			const normalized = normalizeColor(candidate);
@@ -641,16 +642,6 @@ function scalarValue(entry: BasesEntry, property: BasesPropertyId): string {
 	if (!raw) return '';
 	const quoted = raw.match(/^['"](.*)['"]$/);
 	return (quoted?.[1] ?? raw).trim();
-}
-
-function rawFrontmatterValue(app: App, entry: BasesEntry, property: BasesPropertyId): unknown {
-	if (!property.startsWith('note.')) return null;
-	const propertyName = property.slice('note.'.length);
-	const frontmatter = app.metadataCache.getFileCache(entry.file)?.frontmatter;
-	if (!frontmatter) return null;
-	if (Object.prototype.hasOwnProperty.call(frontmatter, propertyName)) return frontmatter[propertyName];
-	const matchedKey = Object.keys(frontmatter).find((key) => key.toLocaleLowerCase() === propertyName.toLocaleLowerCase());
-	return matchedKey ? frontmatter[matchedKey] : null;
 }
 
 function containsNonAscii(value: string): boolean {

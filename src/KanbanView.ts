@@ -33,6 +33,7 @@ import { TaskNotesBridge, type TaskNotesChoice } from './integrations/TaskNotesB
 import { isPropertyColorEnabled, overrideColorsForProperty } from './settings/settings';
 import { ColorAssigner, parseCustomPalette } from './table-colors/palettes';
 import { resolvePropertyValueColor } from './ui/PropertyValueRenderer';
+import { readRawFrontmatter, writeProperty } from './ui/writeProperty';
 import type ViewsPlugin from './main';
 
 // The wire value written into every .base file that uses this view. It can
@@ -631,10 +632,10 @@ export class KanbanView extends BasesView {
 
 		try {
 			if (columnChanged) {
-				await this.writeProperty(entry.file, groupProperty, this.columnValue(target.columnKey));
+				await writeProperty(this.app, entry.file, groupProperty, this.columnValue(target.columnKey), this.taskNotes);
 			}
 			if (laneChanged && this.laneProp) {
-				await this.writeProperty(entry.file, this.laneProp, this.laneValue(target.laneKey));
+				await writeProperty(this.app, entry.file, this.laneProp, this.laneValue(target.laneKey), this.taskNotes);
 			}
 			if (this.orderProp) await this.writeOrder(target);
 		} catch (error) {
@@ -710,7 +711,7 @@ export class KanbanView extends BasesView {
 			if (this.columnKey(group) !== columnKey) continue;
 			const sample = group.entries[0];
 			if (!sample) break;
-			const raw = this.rawFrontmatter(sample.file, groupProperty);
+			const raw = readRawFrontmatter(this.app, sample.file, groupProperty);
 			if (raw !== undefined && raw !== null) return raw;
 		}
 		return columnKey;
@@ -722,40 +723,10 @@ export class KanbanView extends BasesView {
 		for (const entry of this.data?.data ?? []) {
 			const value = entry.getValue(this.laneProp)?.toString().split(',')[0]?.trim();
 			if (value !== laneKey) continue;
-			const raw = this.rawFrontmatter(entry.file, this.laneProp);
+			const raw = readRawFrontmatter(this.app, entry.file, this.laneProp);
 			if (raw !== undefined && raw !== null) return raw;
 		}
 		return laneKey;
-	}
-
-	private rawFrontmatter(file: TFile, property: string): unknown {
-		if (!property.startsWith('note.')) return null;
-		const key = property.slice('note.'.length);
-		const frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter;
-		if (!frontmatter) return null;
-		const match = Object.keys(frontmatter).find((candidate) => candidate.toLocaleLowerCase() === key.toLocaleLowerCase());
-		return match ? frontmatter[match] : null;
-	}
-
-	/**
-	 * A frontmatter write, unless TaskNotes owns the note and the field is one
-	 * of its own. Writing `status` straight into a TaskNotes task would skip the
-	 * completion stamp, the recurrence and scheduling side effects, and the
-	 * events its automations listen to, so that write goes through its API and
-	 * only falls back here when it cannot.
-	 */
-	private async writeProperty(file: TFile, property: string, value: unknown): Promise<void> {
-		if (!property.startsWith('note.')) throw new Error(`${property} is not writable`);
-		const key = property.slice('note.'.length);
-
-		const field = this.taskNotes?.fieldForKey(key);
-		if (field && await this.taskNotes?.setField(file.path, field, value)) return;
-
-		await this.app.fileManager.processFrontMatter(file, (frontmatter) => {
-			const existing = Object.keys(frontmatter)
-				.find((candidate) => candidate.toLocaleLowerCase() === key.toLocaleLowerCase());
-			frontmatter[existing ?? key] = value;
-		});
 	}
 
 	/** Renumbers the destination cell so a manual order survives the drop. */
@@ -769,7 +740,7 @@ export class KanbanView extends BasesView {
 		for (let index = 0; index < ordered.length; index += 1) {
 			const entry = this.entriesById.get(ordered[index]);
 			if (!entry) continue;
-			await this.writeProperty(entry.file, orderProperty, (index + 1) * 10);
+			await writeProperty(this.app, entry.file, orderProperty, (index + 1) * 10, this.taskNotes);
 		}
 	}
 

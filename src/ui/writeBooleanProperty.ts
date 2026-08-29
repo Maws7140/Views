@@ -1,10 +1,11 @@
 import { App, BasesEntry, BasesPropertyId, TFile } from 'obsidian';
+import { writeProperty } from './writeProperty';
 
 /**
- * Writes a boolean property through `processFrontMatter`, matching the
- * frontmatter key case-insensitively so it does not create a second key.
- * Shared by every view that renders a live checkbox, so the matching logic
- * only lives in one place.
+ * A thin wrapper over the shared `writeProperty`, kept as its own export so
+ * `PropertyValueRenderer`'s call sites (which only ever have a boolean and an
+ * entry, not a live file) do not each have to re-resolve one and re-derive
+ * the "only note properties" check themselves.
  */
 export async function writeBooleanProperty(
 	app: App,
@@ -17,9 +18,5 @@ export async function writeBooleanProperty(
 	if (!(file instanceof TFile)) throw new Error('The note is no longer available.');
 	const propertyName = property.slice('note.'.length);
 	if (!propertyName) throw new Error('The property name is empty.');
-	await app.fileManager.processFrontMatter(file, (frontmatter) => {
-		const existingKey = Object.keys(frontmatter)
-			.find((key) => key.toLocaleLowerCase() === propertyName.toLocaleLowerCase());
-		frontmatter[existingKey ?? propertyName] = checked;
-	});
+	await writeProperty(app, file, property, checked);
 }
