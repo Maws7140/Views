@@ -1,4 +1,3 @@
-import { setIcon } from 'obsidian';
 import { isInteractiveTarget } from '../ui/EntryInteractions';
 
 /**
