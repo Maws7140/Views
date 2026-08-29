@@ -24,9 +24,9 @@ const TAG_PROPERTIES = ['file.tags', 'note.tags'];
 const HEADER = '.bases-thead .bases-td';
 const NOTE_PROPERTY = '.metadata-property[data-property-key]';
 const NOTE_VALUE = '.metadata-property-value';
-// The property's name in a note's properties panel, which is where its own
-// context menu opens.
-const NOTE_KEY = '.metadata-property-key';
+// Obsidian's own contextmenu target in a note's properties panel. Everything
+// else on the property row is ours to answer: see `ownsPropertyContextMenu`.
+const NOTE_ICON = '.metadata-property-icon';
 const VALUE_PILL = '.multi-select-pill, a.tag';
 // The value itself rather than a wrapper around it, so the chip goes outside it.
 const CHIP_LEAF = 'input, textarea, select, a, img, svg';
@@ -49,7 +49,7 @@ export class TableColorEnhancer extends Component {
 	private readonly toggleButtons = new Map<HTMLElement, HTMLButtonElement>();
 	private readonly menuHeaders = new WeakSet<HTMLElement>();
 	private readonly menuValues = new WeakSet<HTMLElement>();
-	private readonly menuNoteKeys = new WeakSet<HTMLElement>();
+	private readonly menuNoteRows = new WeakSet<HTMLElement>();
 
 	constructor(
 		private readonly app: App,
@@ -701,6 +701,25 @@ export class TableColorEnhancer extends Component {
 	}
 
 	/**
+	 * Whether this right click is ours to answer.
+	 *
+	 * Obsidian listens for `contextmenu` on `.metadata-property-icon` only, and
+	 * its handler does not stop propagation, so without this the event reaches
+	 * the row and puts a second menu directly over the first.
+	 *
+	 * Nothing else on the row is claimed the same way. A multi-select pill has
+	 * its own handler, but that one builds through `Menu.forEvent`, so
+	 * appending to it is exactly right and it is deliberately not excluded
+	 * here. `has-active-menu` is the class an Obsidian menu puts on the parent
+	 * element it was given, checked as a guard in case a future version claims
+	 * a wider target than the icon.
+	 */
+	private ownsPropertyContextMenu(event: MouseEvent, property: HTMLElement): boolean {
+		if (event.target instanceof Element && event.target.closest(NOTE_ICON)) return false;
+		return !property.hasClass('has-active-menu');
+	}
+
+	/**
 	 * The same offer a Base's column header makes, made from the note itself.
 	 *
 	 * Until now a property could only be switched on from the settings tab or
@@ -710,12 +729,17 @@ export class TableColorEnhancer extends Component {
 	 * below it save the second trip once colors are on.
 	 */
 	private bindNotePropertyMenu(property: HTMLElement, propertyKey: string, propertyId: string): void {
-		const key = property.querySelector<HTMLElement>(NOTE_KEY);
-		if (!key || this.menuNoteKeys.has(key)) return;
-		this.menuNoteKeys.add(key);
-		// Registered on the node Obsidian already listens on, so its own property
-		// menu is built for this event first and these items are appended to it.
-		this.registerDomEvent(key, 'contextmenu', (event) => {
+		if (this.menuNoteRows.has(property)) return;
+		this.menuNoteRows.add(property);
+		// Bound to the whole property row, and guarded so it never fires for an
+		// event Obsidian is already answering. Obsidian's own property menu is
+		// `showPropertyMenu`, which builds `new Menu()` and calls
+		// `showAtMouseEvent` directly rather than going through the event, so
+		// `Menu.forEvent` cannot find it and would show a second menu on top of
+		// it. There is no public hook to add items to that menu, so the only
+		// way not to stack is to answer events it does not answer.
+		this.registerDomEvent(property, 'contextmenu', (event) => {
+			if (!this.ownsPropertyContextMenu(event, property)) return;
 			const settings = this.getSettings();
 			const enabled = this.isColumnEnabled(propertyId, settings);
 			const menu = Menu.forEvent(event)
