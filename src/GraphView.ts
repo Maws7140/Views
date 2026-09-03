@@ -11,6 +11,7 @@ import { resolveShowOrphans } from './graph/orphanVisibility';
 import { linkPropertySlotKeys, resolveLinkProperties } from './graph/linkProperties';
 import { LAYOUT_SHAPE_LABELS, isLayoutShape } from './graph/layoutShapes';
 import type ViewsPlugin from './main';
+import { reportPerformance } from './performance/metrics';
 
 // The wire value written into every .base file that uses this view. It can
 // never change once a vault has one on disk: 'views-graph' is the permanent
@@ -320,6 +321,7 @@ export class GraphView extends BasesView {
 	}
 
 	onDataUpdated(): void {
+		const startedAt = performance.now();
 		const typeProperty = this.config.getAsPropertyId('typeProperty');
 		// The one icon resolver, bound to this view's config. Bound once per
 		// update rather than per node: reading the config and looking up the
@@ -380,7 +382,7 @@ export class GraphView extends BasesView {
 			}))
 			.filter((group) => group.label.length > 0);
 
-		this.renderer.update(buildGraphModel(this.data?.data ?? [], this.app.metadataCache, {
+		const model = buildGraphModel(this.data?.data ?? [], this.app.metadataCache, {
 			// The slots (and the legacy array) now say what to connect notes
 			// through rather than which links to filter down to. The filtering
 			// role is gone: it was subtractive, so on a vault with one link
@@ -403,7 +405,13 @@ export class GraphView extends BasesView {
 			includeAttachments: this.config.get('includeAttachments') === true,
 			includeExternalLinks: this.config.get('includeExternalLinks') === true,
 			nodeCap: this.numberOption('nodeCap', DEFAULT_NODE_CAP),
-		}), colorOptions, layoutOptions);
+		});
+		this.renderer.update(model, colorOptions, layoutOptions);
+		reportPerformance('graph model update', startedAt, {
+			entries: this.data?.data.length ?? 0,
+			nodes: model.nodes.length,
+			edges: model.edges.length,
+		});
 	}
 
 	/** A text option arrives as whatever the config store holds. Blank reads as

@@ -1198,6 +1198,28 @@
   background: var(--background-secondary);
 }
 
+.views-kanban-column-spacer {
+  flex: 0 0 auto;
+  height: 1px;
+  pointer-events: none;
+}
+
+/* The opt-in renderer uses explicit height spacers, so mounted card count is
+   independent of the dataset size. Margins replace flex gap in this mode,
+   keeping the spacer math stable while rich cards retain variable heights. */
+.views-kanban.is-windowed .views-kanban-cell {
+  display: block;
+}
+
+.views-kanban.is-windowed .views-kanban-card {
+  margin-bottom: var(--size-2-3);
+}
+
+.views-kanban-card-spacer {
+  width: 100%;
+  pointer-events: none;
+}
+
 /* The column's own value tints its cells, faintly enough to stay a surface. */
 .views-kanban-cell[style*="--views-property-color"] {
   background: color-mix(in srgb, var(--views-property-color) 9%, var(--background-secondary));
@@ -1248,6 +1270,12 @@
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
   cursor: pointer;
   transition: box-shadow 0.12s ease, transform 0.12s ease;
+	/* Keep a complex card's layout and paint invalidation from escaping into
+	   the rest of a large board. Unlike `contain: strict`, this preserves the
+	   variable height needed by rich plugin cards. */
+	contain: layout paint style;
+	content-visibility: auto;
+	contain-intrinsic-size: auto 112px;
 }
 
 /* Identical mix to `.views-card.has-card-color`, so a colour reads the same on a
@@ -2936,6 +2964,9 @@ body.is-phone .views-canvas-tool .svg-icon {
   padding: var(--size-2-3) var(--size-4-2);
   border-radius: var(--radius-m);
   cursor: var(--cursor);
+	contain: layout paint style;
+	content-visibility: auto;
+	contain-intrinsic-size: auto 42px;
 }
 
 /* Once column widths are measured and frozen (SearchRenderer.measureAndFreezeColumns),
@@ -3061,6 +3092,13 @@ body.is-phone .views-canvas-tool .svg-icon {
 
 .views-ray.is-compact .views-ray-row {
   padding: var(--size-2-1) var(--size-4-2);
+}
+
+.views-cms-row,
+.views-tree-row {
+	contain: layout paint style;
+	content-visibility: auto;
+	contain-intrinsic-size: auto 42px;
 }
 
 .views-ray-row:hover {

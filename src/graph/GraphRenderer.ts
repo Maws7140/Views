@@ -21,6 +21,7 @@ import { degreeScale, DEGREE_SCALE_CEILING } from './nodeSizing';
 import { buildComponentLayout, buildShapedLayout } from './graphComponents';
 import { shapeGeometry, shapeSizeForNodes, type LayoutShape } from './layoutShapes';
 import { fadeThresholdToLevelOfDetail, DEFAULT_FADE_THRESHOLD } from './levelOfDetail';
+import { reportPerformance } from '../performance/metrics';
 
 /**
  * Canvas drawing, hit testing, pan and zoom for the graph view.
@@ -999,6 +1000,7 @@ export class GraphRenderer {
 	// ---- Drawing ------------------------------------------------------------
 
 	private render(): void {
+		const startedAt = performance.now();
 		// Once per frame, not per node: exactly the cost the plan calls out.
 		this.theme = readThemeColors(this.host);
 
@@ -1045,6 +1047,11 @@ export class GraphRenderer {
 		this.drawEdgeLabels(ctx, showEdgeLabels);
 
 		ctx.restore();
+		reportPerformance('graph frame', startedAt, {
+			nodes: this.model.nodes.length,
+			edges: this.model.edges.length,
+			labels: showLabels ? 1 : 0,
+		});
 	}
 
 	/**

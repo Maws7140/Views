@@ -340,6 +340,7 @@ export class KanbanView extends BasesView {
 			dragDisabledReason: this.groupProperty.property ? '' : this.groupProperty.reason,
 			canReorder: this.orderProp !== null,
 			collapsedLanes: this.storedList('collapsedSwimlanes'),
+			windowed: this.plugin.settings.kanbanWindowingEnabled,
 		};
 		return this.lastModel;
 	}

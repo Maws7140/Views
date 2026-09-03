@@ -1,6 +1,7 @@
 import { App, parseYaml, PluginSettingTab, Setting } from 'obsidian';
 import type ViewsPlugin from '../main';
 import { clearPropertyValueColorOverride, isPropertyColorEnabled, normalizeColorPropertyId } from './settings';
+import { VIEW_DEFINITIONS } from '../views/definitions';
 
 type SettingsSection = 'general' | 'colors';
 
@@ -56,6 +57,35 @@ export class TimelinePluginSettingTab extends PluginSettingTab {
 				.setValue(this.plugin.settings.horizontalViewTabsEnabled)
 				.onChange(async (value) => {
 					this.plugin.settings.horizontalViewTabsEnabled = value;
+					await this.plugin.saveSettings();
+				}));
+
+		container.createEl('h3', { text: 'Available views' });
+		container.createEl('p', {
+			text: 'Choose which Views appear in the Bases view picker. Changes take effect after reloading Obsidian.',
+		});
+		for (const view of VIEW_DEFINITIONS) {
+			new Setting(container)
+				.setName(view.name.replace(/^Views\s*[·-]\s*/, ''))
+				.setDesc(`Show ${view.name} in the Bases view picker.`)
+				.addToggle((toggle) => toggle
+					.setValue(!this.plugin.settings.hiddenViewTypes.includes(view.type))
+					.onChange(async (visible) => {
+						const hidden = new Set(this.plugin.settings.hiddenViewTypes);
+						if (visible) hidden.delete(view.type);
+						else hidden.add(view.type);
+						this.plugin.settings.hiddenViewTypes = [...hidden].sort();
+						await this.plugin.saveSettings();
+					}));
+		}
+
+		new Setting(container)
+			.setName('Window large Kanban boards')
+			.setDesc('Use the experimental bounded renderer. Turn this off at any time to return to the legacy Kanban renderer.')
+			.addToggle((toggle) => toggle
+				.setValue(this.plugin.settings.kanbanWindowingEnabled)
+				.onChange(async (value) => {
+					this.plugin.settings.kanbanWindowingEnabled = value;
 					await this.plugin.saveSettings();
 				}));
 

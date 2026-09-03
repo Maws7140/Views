@@ -11,6 +11,7 @@ import { ColorAssigner, resolveColorPalette, stableColor } from './table-colors/
 import { renderPropertyValue } from './ui/PropertyValueRenderer';
 import { writeBooleanProperty } from './ui/writeBooleanProperty';
 import type ViewsPlugin from './main';
+import { reportPerformance } from './performance/metrics';
 
 // The wire value written into every .base file that uses this view. It can
 // never change once a vault has one on disk, the same permanent-id rule
@@ -298,6 +299,7 @@ export class TreeView extends BasesView {
 	}
 
 	private renderTree(): void {
+		const startedAt = performance.now();
 		const entries = this.data?.data ?? [];
 		const typeProperty = this.config.getAsPropertyId('typeProperty');
 		const appearance = readAppearanceConfig(this.config);
@@ -355,6 +357,11 @@ export class TreeView extends BasesView {
 				iconsOf,
 			});
 		}
+		reportPerformance('tree update', startedAt, {
+			entries: entries.length,
+			nodes: model.byId.size,
+			roots: model.roots.length,
+		});
 	}
 
 	private layoutMode(): TreeLayoutMode {

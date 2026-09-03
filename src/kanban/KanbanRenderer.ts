@@ -6,6 +6,14 @@ import { RenderScheduler } from '../performance/RenderScheduler';
 import { renderPropertyValue } from '../ui/PropertyValueRenderer';
 import type { ColorAssigner } from '../table-colors/palettes';
 import { NO_LANE_KEY } from '../logic/lanes';
+import { kanbanCellKey } from './cellKey';
+import {
+	calculateKanbanCardWindow,
+	calculateKanbanColumnWindow,
+	insertionIndexForVisibleCards,
+	normalizeDraggedInsertionIndex,
+	reconcileKeyedWindow,
+} from './windowing';
 
 export interface KanbanCardProperty {
 	property: string;
@@ -62,6 +70,8 @@ export interface KanbanModel {
 	dragDisabledReason: string;
 	canReorder: boolean;
 	collapsedLanes: string[];
+	/** Reversible global experiment; false keeps the established renderer. */
+	windowed: boolean;
 }
 
 export interface KanbanDropTarget {
@@ -86,6 +96,9 @@ const AUTOSCROLL_EDGE = 72;
 const AUTOSCROLL_SPEED = 18;
 /** Cards rendered per cell up front, and per reveal as the cell is scrolled. */
 const CARD_CHUNK = 25;
+const CARD_POOL_LIMIT = 40;
+const HEADER_POOL_LIMIT = 8;
+const CELL_POOL_LIMIT = 12;
 
 export class KanbanRenderer {
 	private rootEl: HTMLElement;
@@ -102,6 +115,13 @@ export class KanbanRenderer {
 	private readonly revealed = new Map<string, number>();
 	private revealObserver!: IntersectionObserver;
 	private readonly scheduler = new RenderScheduler(() => this.draw());
+	private modelRevision = 0;
+	private windowedRevision = -1;
+	private readonly columnHeads = new Map<string, HTMLElement>();
+	private readonly laneViews = new Map<string, WindowedLaneView>();
+	private readonly cardPool: HTMLElement[] = [];
+	private readonly headerPool: HTMLElement[] = [];
+	private readonly cellPool: WindowedCellView[] = [];
 
 	constructor(
 		private readonly hostEl: HTMLElement,
@@ -113,6 +133,7 @@ export class KanbanRenderer {
 
 	update(model: KanbanModel): void {
 		this.model = model;
+		this.modelRevision += 1;
 		// Collapse state is owned by the view config, so it survives reloads.
 		this.collapsedLanes.clear();
 		for (const laneKey of model.collapsedLanes) this.collapsedLanes.add(laneKey);
@@ -121,12 +142,13 @@ export class KanbanRenderer {
 
 	destroy(): void {
 		this.scheduler.cancel();
-		this.stopAutoScroll();
+		this.cancelDrag();
 		this.revealObserver.disconnect();
 		for (const scrollbar of this.scrollbars) scrollbar.destroy();
 		this.scrollbars = [];
 		this.rootEl.removeEventListener('pointerdown', this.handlePointerDown);
 		this.rootEl.removeEventListener('click', this.handleClick);
+		this.boardEl.removeEventListener('scroll', this.handleBoardScroll);
 		this.hostEl.empty();
 	}
 
@@ -139,6 +161,7 @@ export class KanbanRenderer {
 		this.bodyEl = this.boardEl.createDiv({ cls: 'views-kanban-body' });
 		root.addEventListener('pointerdown', this.handlePointerDown);
 		root.addEventListener('click', this.handleClick);
+		this.boardEl.addEventListener('scroll', this.handleBoardScroll, { passive: true });
 		this.revealObserver = new IntersectionObserver(this.handleReveal, {
 			root: this.boardEl,
 			rootMargin: '200px',
@@ -164,6 +187,13 @@ export class KanbanRenderer {
 		this.rootEl.style.height = model.viewportHeight > 0 ? `${model.viewportHeight}px` : '';
 		this.noticeEl.toggleClass('is-visible', !model.canDrag && !!model.dragDisabledReason);
 		this.noticeEl.setText(model.dragDisabledReason);
+		this.rootEl.toggleClass('is-windowed', model.windowed);
+
+		if (model.windowed) {
+			this.drawWindowed(model, startedAt);
+			return;
+		}
+		this.resetWindowedState();
 
 		this.headerEl.empty();
 		this.bodyEl.empty();
@@ -221,7 +251,7 @@ export class KanbanRenderer {
 				cellEl.dataset.lane = lane.key;
 				if (column.color) cellEl.style.setProperty('--views-property-color', column.color);
 				const ids = column.cards.get(lane.key) ?? [];
-				const cellKey = `${column.key} ${lane.key}`;
+				const cellKey = kanbanCellKey(column.key, lane.key);
 				const rendered = Math.min(ids.length, this.revealed.get(cellKey) ?? CARD_CHUNK);
 				this.revealed.set(cellKey, rendered);
 				this.fillCell(cellEl, ids, lane.key, 0, rendered);
@@ -235,6 +265,346 @@ export class KanbanRenderer {
 			lanes: model.lanes.length,
 			cards: cardCount,
 		});
+	}
+
+	private readonly handleBoardScroll = (): void => {
+		if (this.model?.windowed) this.scheduler.schedule();
+	};
+
+	/**
+	 * Keeps only the horizontally visible columns and the vertically visible
+	 * cards mounted. Elements whose keys remain in the window survive scroll
+	 * and data updates; detached elements enter small bounded reuse pools.
+	 */
+	private drawWindowed(model: KanbanModel, startedAt: number): void {
+		// The legacy renderer appends sentinels watched by the same observer. On
+		// the first windowed frame, remove that old tree and its observations
+		// before keyed reconciliation starts reusing the containers.
+		if (this.windowedRevision < 0) {
+			this.revealObserver.disconnect();
+			this.headerEl.empty();
+			this.bodyEl.empty();
+		}
+		const revisionChanged = this.windowedRevision !== this.modelRevision;
+		this.windowedRevision = this.modelRevision;
+		const gap = this.columnGap();
+		const stride = model.columnWidth + gap;
+		const columns = calculateKanbanColumnWindow(
+			model.columns.length,
+			this.boardEl.scrollLeft,
+			this.boardEl.clientWidth,
+			stride,
+		);
+		const visibleColumns = model.columns.slice(columns.start, columns.end);
+		const visibleColumnKeys = visibleColumns.map((column) => column.key);
+		for (const key of reconcileKeyedWindow(this.columnHeads.keys(), visibleColumnKeys).removed) {
+			const head = this.columnHeads.get(key);
+			if (!head) continue;
+			this.columnHeads.delete(key);
+			head.remove();
+			this.poolElement(head, this.headerPool, HEADER_POOL_LIMIT);
+		}
+
+		const headerChildren: HTMLElement[] = [];
+		if (columns.start > 0) headerChildren.push(this.horizontalSpacer(columns.start, stride, 'start'));
+		for (let offset = 0; offset < visibleColumns.length; offset += 1) {
+			const column = visibleColumns[offset];
+			let head = this.columnHeads.get(column.key);
+			if (!head) {
+				head = this.headerPool.pop() ?? createDiv();
+				this.columnHeads.set(column.key, head);
+				this.renderColumnHead(head, column, model, columns.start + offset);
+			} else if (revisionChanged) {
+				this.renderColumnHead(head, column, model, columns.start + offset);
+			}
+			headerChildren.push(head);
+		}
+		if (columns.end < model.columns.length) {
+			headerChildren.push(this.horizontalSpacer(model.columns.length - columns.end, stride, 'end'));
+		}
+		this.reconcileChildren(this.headerEl, headerChildren);
+
+		const liveLaneKeys = new Set(model.lanes.map((lane) => lane.key));
+		for (const [key, laneView] of this.laneViews) {
+			if (liveLaneKeys.has(key)) continue;
+			this.releaseLane(laneView);
+			this.laneViews.delete(key);
+		}
+		let cardCount = 0;
+		let bodyIndex = 0;
+		for (const lane of model.lanes) {
+			const collapsed = this.collapsedLanes.has(lane.key);
+			let laneView = this.laneViews.get(lane.key);
+			if (!laneView) {
+				laneView = { headEl: createDiv(), rowEl: createDiv(), cells: new Map() };
+				this.laneViews.set(lane.key, laneView);
+			}
+			if (model.hasLanes) {
+				if (revisionChanged
+					|| !laneView.headEl.hasClass('views-kanban-lane-head')
+					|| laneView.headEl.dataset.collapsed !== String(collapsed)) {
+					this.renderLaneHead(laneView.headEl, lane, model, collapsed);
+				} else {
+					laneView.headEl.toggleClass('is-collapsed', collapsed);
+				}
+				this.placeChildAt(this.bodyEl, laneView.headEl, bodyIndex++);
+			} else {
+				laneView.headEl.remove();
+			}
+			if (collapsed) {
+				this.releaseCells(laneView);
+				continue;
+			}
+
+			laneView.rowEl.className = 'views-kanban-row';
+			this.placeChildAt(this.bodyEl, laneView.rowEl, bodyIndex++);
+			// Measure the lane once. Reading geometry for every visible cell would
+			// force repeated layouts on the hot scroll path.
+			const rowTop = this.rowScrollTop(laneView.rowEl);
+			const rowHeight = laneView.rowEl.offsetHeight;
+			const rowChildren: HTMLElement[] = [];
+			if (columns.start > 0) rowChildren.push(this.horizontalSpacer(columns.start, stride, 'start'));
+			for (const key of reconcileKeyedWindow(laneView.cells.keys(), visibleColumnKeys).removed) {
+				const cell = laneView.cells.get(key);
+				if (!cell) continue;
+				laneView.cells.delete(key);
+				this.releaseCell(cell);
+			}
+			for (const column of visibleColumns) {
+				let cell = laneView.cells.get(column.key);
+				if (!cell) {
+					cell = this.acquireCell();
+					laneView.cells.set(column.key, cell);
+				}
+				const ids = column.cards.get(lane.key) ?? [];
+				cardCount += this.syncWindowedCell(cell, column, lane.key, ids, revisionChanged, rowTop, rowHeight);
+				rowChildren.push(cell.el);
+			}
+			if (columns.end < model.columns.length) {
+				rowChildren.push(this.horizontalSpacer(model.columns.length - columns.end, stride, 'end'));
+			}
+			this.reconcileChildren(laneView.rowEl, rowChildren);
+		}
+		this.pruneRevealed(model);
+
+		reportPerformance('kanban render', startedAt, {
+			columns: visibleColumns.length,
+			lanes: model.lanes.length,
+			cards: cardCount,
+			windowed: 1,
+			cells: [...this.laneViews.values()].reduce((total, lane) => total + lane.cells.size, 0),
+			pooledCards: this.cardPool.length,
+			pooledCells: this.cellPool.length,
+		});
+	}
+
+	private renderColumnHead(headEl: HTMLElement, column: KanbanColumn, model: KanbanModel, index: number): void {
+		headEl.empty();
+		headEl.className = 'views-kanban-column-head';
+		headEl.dataset.column = column.key;
+		headEl.dataset.index = String(index);
+		headEl.style.removeProperty('--views-property-color');
+		if (column.color) {
+			headEl.addClass('has-value-color');
+			headEl.style.setProperty('--views-property-color', column.color);
+		}
+		if (column.icon) renderCollectionIcon(headEl.createSpan({ cls: 'views-kanban-column-icon' }), [column.icon], this.app);
+		else headEl.createSpan({ cls: 'views-kanban-dot' });
+		headEl.createSpan({ cls: 'views-kanban-column-label', text: column.label });
+		if (model.showCounts) headEl.createSpan({ cls: 'views-kanban-column-count', text: String(column.count) });
+	}
+
+	private renderLaneHead(headEl: HTMLElement, lane: KanbanLane, model: KanbanModel, collapsed: boolean): void {
+		headEl.empty();
+		headEl.className = 'views-kanban-lane-head';
+		headEl.dataset.lane = lane.key;
+		headEl.dataset.collapsed = String(collapsed);
+		headEl.toggleClass('is-collapsed', collapsed);
+		const toggleEl = headEl.createDiv({ cls: 'views-kanban-lane-toggle' });
+		setIcon(toggleEl, collapsed ? 'lucide-chevron-right' : 'lucide-chevron-down');
+		const chipEl = headEl.createDiv({ cls: 'views-kanban-lane-chip views-property-pill' });
+		if (lane.color) {
+			chipEl.addClass('has-value-color');
+			chipEl.style.setProperty('--views-property-color', lane.color);
+		}
+		chipEl.setText(lane.label);
+		if (model.showCounts) headEl.createSpan({ cls: 'views-kanban-lane-count', text: String(lane.count) });
+	}
+
+	private syncWindowedCell(
+		cell: WindowedCellView,
+		column: KanbanColumn,
+		laneKey: string,
+		ids: string[],
+		revisionChanged: boolean,
+		rowTop: number,
+		rowHeight: number,
+	): number {
+		cell.el.className = 'views-kanban-cell';
+		cell.el.dataset.column = column.key;
+		cell.el.dataset.lane = laneKey;
+		cell.el.style.removeProperty('--views-property-color');
+		if (column.color) cell.el.style.setProperty('--views-property-color', column.color);
+		const estimatedTotal = Math.max(120, ids.length * cell.estimatedHeight);
+		const range = calculateKanbanCardWindow(
+			ids.length,
+			rowTop,
+			Math.max(estimatedTotal, rowHeight),
+			this.boardEl.scrollTop,
+			this.boardEl.clientHeight,
+			cell.estimatedHeight,
+		);
+		const measureNeeded = revisionChanged || range.start !== cell.start || range.end !== cell.end;
+		const visibleIds = new Set(ids.slice(range.start, range.end));
+		for (const [id, cardEl] of cell.cards) {
+			if (visibleIds.has(id)) continue;
+			cell.cards.delete(id);
+			this.releaseCard(cardEl);
+		}
+		const children: HTMLElement[] = [this.verticalSpacer(range.start * cell.estimatedHeight, 'top')];
+		for (let index = range.start; index < range.end; index += 1) {
+			const id = ids[index];
+			let cardEl = cell.cards.get(id);
+			if (!cardEl) {
+				const card = this.callbacks.resolveCard(id, laneKey);
+				if (!card) continue;
+				cardEl = this.cardPool.pop() ?? createDiv();
+				this.renderCard(cell.el, card, cardEl, index);
+				cell.cards.set(id, cardEl);
+			} else {
+				cardEl.dataset.index = String(index);
+				if (revisionChanged) {
+					const card = this.callbacks.resolveCard(id, laneKey);
+					if (card) this.renderCard(cell.el, card, cardEl, index);
+				}
+			}
+			children.push(cardEl);
+		}
+		children.push(this.verticalSpacer((ids.length - range.end) * cell.estimatedHeight, 'bottom'));
+		this.reconcileChildren(cell.el, children);
+		const measured = measureNeeded
+			? [...cell.cards.values()].map((el) => el.offsetHeight).filter((height) => height > 0)
+			: [];
+		if (measured.length) {
+			const average = measured.reduce((total, height) => total + height, 0) / measured.length + this.cardGap();
+			cell.estimatedHeight = Math.max(48, Math.min(600, cell.estimatedHeight * 0.7 + average * 0.3));
+		}
+		cell.start = range.start;
+		cell.end = range.end;
+		return cell.cards.size;
+	}
+
+	private acquireCell(): WindowedCellView {
+		const reused = this.cellPool.pop();
+		if (reused) {
+			reused.estimatedHeight = this.defaultCardHeight();
+			reused.start = -1;
+			reused.end = -1;
+			return reused;
+		}
+		return {
+			el: createDiv({ cls: 'views-kanban-cell' }),
+			cards: new Map(),
+			estimatedHeight: this.defaultCardHeight(),
+			start: -1,
+			end: -1,
+		};
+	}
+
+	private releaseCell(cell: WindowedCellView): void {
+		for (const card of cell.cards.values()) this.releaseCard(card);
+		cell.cards.clear();
+		cell.el.remove();
+		if (this.cellPool.length < CELL_POOL_LIMIT) this.cellPool.push(cell);
+	}
+
+	private releaseCells(lane: WindowedLaneView): void {
+		for (const cell of lane.cells.values()) this.releaseCell(cell);
+		lane.cells.clear();
+		lane.rowEl.remove();
+	}
+
+	private releaseLane(lane: WindowedLaneView): void {
+		this.releaseCells(lane);
+		lane.headEl.remove();
+	}
+
+	private resetWindowedState(): void {
+		if (this.windowedRevision < 0) return;
+		this.windowedRevision = -1;
+		for (const head of this.columnHeads.values()) head.remove();
+		this.columnHeads.clear();
+		for (const lane of this.laneViews.values()) this.releaseLane(lane);
+		this.laneViews.clear();
+		this.cardPool.length = 0;
+		this.headerPool.length = 0;
+		this.cellPool.length = 0;
+	}
+
+	private horizontalSpacer(count: number, stride: number, edge: 'start' | 'end'): HTMLElement {
+		const spacer = createDiv({ cls: `views-kanban-column-spacer is-${edge}` });
+		spacer.style.width = `${Math.max(0, count * stride - this.columnGap())}px`;
+		return spacer;
+	}
+
+	private verticalSpacer(height: number, edge: 'top' | 'bottom'): HTMLElement {
+		const spacer = createDiv({ cls: `views-kanban-card-spacer is-${edge}` });
+		spacer.style.height = `${Math.max(0, height)}px`;
+		return spacer;
+	}
+
+	private poolElement(el: HTMLElement, pool: HTMLElement[], limit: number): void {
+		el.remove();
+		if (pool.length < limit) pool.push(el);
+	}
+
+	private reconcileChildren(parent: HTMLElement, ordered: HTMLElement[]): void {
+		const live = new Set<Node>(ordered);
+		for (const child of Array.from(parent.childNodes)) {
+			if (!live.has(child)) child.remove();
+		}
+		for (let index = 0; index < ordered.length; index += 1) {
+			const child = ordered[index];
+			if (parent.childNodes[index] !== child) parent.insertBefore(child, parent.childNodes[index] ?? null);
+		}
+	}
+
+	private placeChildAt(parent: HTMLElement, child: HTMLElement, index: number): void {
+		if (parent.childNodes[index] !== child) parent.insertBefore(child, parent.childNodes[index] ?? null);
+	}
+
+	private releaseCard(cardEl: HTMLElement): void {
+		cardEl.remove();
+		// Autoscroll can move the source outside the virtual window mid-drag.
+		// Never recycle that exact node into a different card while DragState
+		// still owns it; the detached source is released when the gesture ends.
+		if (this.dragState?.kind === 'card' && this.dragState.cardEl === cardEl) return;
+		if (this.cardPool.length < CARD_POOL_LIMIT) this.cardPool.push(cardEl);
+	}
+
+	private columnGap(): number {
+		return Number.parseFloat(getComputedStyle(this.headerEl).columnGap) || 8;
+	}
+
+	private cardGap(): number {
+		return Number.parseFloat(getComputedStyle(this.rootEl).getPropertyValue('--size-2-3')) || 6;
+	}
+
+	private defaultCardHeight(): number {
+		const model = this.model;
+		if (!model) return 112;
+		return (model.compact ? 72 : 104) + Math.max(0, model.coverHeight);
+	}
+
+	/** Position of a row in the board's scroll content, independent of offset parents. */
+	private rowScrollTop(rowEl: HTMLElement): number {
+		const boardRect = this.boardEl.getBoundingClientRect();
+		const rowRect = rowEl.getBoundingClientRect();
+		return Math.max(0, rowRect.top - boardRect.top - this.boardEl.clientTop + this.boardEl.scrollTop);
+	}
+
+	private windowedCell(columnKey: string, laneKey: string): WindowedCellView | undefined {
+		return this.laneViews.get(laneKey)?.cells.get(columnKey);
 	}
 
 	/**
@@ -269,7 +639,7 @@ export class KanbanRenderer {
 			const columnKey = cellEl.dataset.column ?? '';
 			const laneKey = cellEl.dataset.lane ?? NO_LANE_KEY;
 			const ids = model.columns.find((column) => column.key === columnKey)?.cards.get(laneKey) ?? [];
-			const cellKey = `${columnKey} ${laneKey}`;
+			const cellKey = kanbanCellKey(columnKey, laneKey);
 			const rendered = this.revealed.get(cellKey) ?? CARD_CHUNK;
 			const next = Math.min(ids.length, rendered + CARD_CHUNK);
 			if (next <= rendered) continue;
@@ -281,16 +651,21 @@ export class KanbanRenderer {
 	private pruneRevealed(model: KanbanModel): void {
 		const live = new Set<string>();
 		for (const column of model.columns) {
-			for (const laneKey of column.cards.keys()) live.add(`${column.key} ${laneKey}`);
+			for (const laneKey of column.cards.keys()) live.add(kanbanCellKey(column.key, laneKey));
 		}
 		for (const key of this.revealed.keys()) {
 			if (!live.has(key)) this.revealed.delete(key);
 		}
 	}
 
-	private renderCard(cellEl: HTMLElement, card: KanbanCard): void {
-		const cardEl = cellEl.createDiv({ cls: 'views-kanban-card' });
+	private renderCard(cellEl: HTMLElement, card: KanbanCard, reuse?: HTMLElement, index?: number): void {
+		const cardEl = reuse ?? cellEl.createDiv();
+		cardEl.empty();
+		cardEl.className = 'views-kanban-card';
 		cardEl.dataset.id = card.id;
+		if (index === undefined) delete cardEl.dataset.index;
+		else cardEl.dataset.index = String(index);
+		cardEl.style.removeProperty('--views-property-color');
 		cardEl.setAttr('role', 'button');
 		cardEl.tabIndex = 0;
 		if (card.color) {
@@ -349,6 +724,7 @@ export class KanbanRenderer {
 
 	private readonly handlePointerDown = (event: PointerEvent): void => {
 		if (event.button !== 0) return;
+		if (this.dragState) return;
 		const target = event.target as HTMLElement | null;
 		if (target?.closest('a, input, .views-scrollbar')) return;
 
@@ -394,10 +770,20 @@ export class KanbanRenderer {
 		if (!this.model?.canDrag) return;
 		const cardEl = target?.closest<HTMLElement>('.views-kanban-card');
 		if (!cardEl?.dataset.id) return;
+		const sourceCell = cardEl.closest<HTMLElement>('.views-kanban-cell');
+		const parsedIndex = Number(cardEl.dataset.index);
+		const sourceIndex = Number.isFinite(parsedIndex)
+			? parsedIndex
+			: sourceCell
+				? Array.from(sourceCell.querySelectorAll('.views-kanban-card')).indexOf(cardEl)
+				: -1;
 		this.dragState = {
 			kind: 'card',
 			cardId: cardEl.dataset.id,
 			cardEl,
+			sourceColumnKey: sourceCell?.dataset.column ?? '',
+			sourceLaneKey: sourceCell?.dataset.lane ?? NO_LANE_KEY,
+			sourceIndex,
 			startX: event.clientX,
 			startY: event.clientY,
 			moved: false,
@@ -415,7 +801,7 @@ export class KanbanRenderer {
 
 	private readonly handlePointerMove = (event: PointerEvent): void => {
 		const state = this.dragState;
-		if (!state) return;
+		if (!state || event.pointerId !== state.pointerId) return;
 		const dx = event.clientX - state.startX;
 		const dy = event.clientY - state.startY;
 		if (!state.moved) {
@@ -434,11 +820,9 @@ export class KanbanRenderer {
 
 	private readonly handlePointerUp = (event: PointerEvent): void => {
 		const state = this.dragState;
-		window.removeEventListener('pointermove', this.handlePointerMove);
-		window.removeEventListener('pointerup', this.handlePointerUp);
-		window.removeEventListener('pointercancel', this.handlePointerUp);
+		if (!state || event.pointerId !== state.pointerId) return;
+		this.detachDragListeners();
 		this.stopAutoScroll();
-		if (!state) return;
 		this.dragState = null;
 		if (!state.moved) return;
 
@@ -448,7 +832,7 @@ export class KanbanRenderer {
 
 		if (state.kind === 'card') {
 			state.cardEl.removeClass('is-dragging');
-			const drop = this.resolveCardDropTarget(event.clientX, event.clientY);
+			const drop = this.resolveCardDropTarget(event.clientX, event.clientY, state);
 			if (drop) void this.callbacks.onDrop?.({ cardId: state.cardId, ...drop });
 			// The card element is torn down by the next data update, so the moved
 			// flag is cleared on the next frame instead of on click.
@@ -514,11 +898,19 @@ export class KanbanRenderer {
 		cellEl.addClass('is-drop-target');
 		const cards = Array.from(cellEl.querySelectorAll<HTMLElement>('.views-kanban-card'));
 		const marker = createDiv({ cls: 'views-kanban-drop-marker' });
-		const reference = cards[drop.index] ?? null;
+		const reference = this.model?.windowed
+			? cards.find((card) => Number(card.dataset.index) >= drop.index)
+				?? cellEl.querySelector<HTMLElement>('.views-kanban-card-spacer.is-bottom')
+				?? null
+			: cards[drop.index] ?? null;
 		cellEl.insertBefore(marker, reference);
 	}
 
-	private resolveCardDropTarget(clientX: number, clientY: number): Omit<KanbanDropTarget, 'cardId'> | null {
+	private resolveCardDropTarget(
+		clientX: number,
+		clientY: number,
+		sourceState?: CardDragState,
+	): Omit<KanbanDropTarget, 'cardId'> | null {
 		const element = document.elementFromPoint(clientX, clientY);
 		const cellEl = element instanceof Element ? element.closest<HTMLElement>('.views-kanban-cell') : null;
 		if (!cellEl || !this.rootEl.contains(cellEl)) return null;
@@ -526,14 +918,28 @@ export class KanbanRenderer {
 		const laneKey = cellEl.dataset.lane ?? NO_LANE_KEY;
 		const cards = Array.from(cellEl.querySelectorAll<HTMLElement>('.views-kanban-card'))
 			.filter((card) => !card.hasClass('is-dragging'));
-		let index = cards.length;
-		for (let position = 0; position < cards.length; position += 1) {
-			const rect = cards[position].getBoundingClientRect();
-			if (clientY < rect.top + rect.height / 2) {
-				index = position;
-				break;
-			}
+		const column = this.model?.columns.find((candidate) => candidate.key === columnKey);
+		const ids = column?.cards.get(laneKey) ?? [];
+		const visible = cards.map((card, position) => {
+			const rect = card.getBoundingClientRect();
+			const parsed = Number(card.dataset.index);
+			return { index: Number.isFinite(parsed) ? parsed : position, midpoint: rect.top + rect.height / 2 };
+		});
+		let fallback = cards.length;
+		if (this.model?.windowed) {
+			const rect = cellEl.getBoundingClientRect();
+			const estimate = Math.max(1, this.windowedCell(columnKey, laneKey)?.estimatedHeight ?? this.defaultCardHeight());
+			fallback = Math.max(0, Math.min(ids.length, Math.floor((clientY - rect.top) / estimate)));
 		}
+		const rawIndex = insertionIndexForVisibleCards(visible, clientY, fallback);
+		const draggingCard = sourceState ?? (this.dragState?.kind === 'card' ? this.dragState : null);
+		const sourceIndex = draggingCard
+			&& draggingCard.sourceColumnKey === columnKey
+			&& draggingCard.sourceLaneKey === laneKey
+			&& draggingCard.sourceIndex >= 0
+			? draggingCard.sourceIndex
+			: null;
+		const index = Math.max(0, Math.min(ids.length, normalizeDraggedInsertionIndex(rawIndex, sourceIndex)));
 		return { columnKey, laneKey, index };
 	}
 
@@ -542,17 +948,26 @@ export class KanbanRenderer {
 		this.clearDropMarkers();
 		const heads = this.columnHeadElements(draggedKey);
 		const index = this.resolveColumnDropIndex(draggedKey, clientX);
+		const order = (this.model?.columns ?? []).map((column) => column.key).filter((key) => key !== draggedKey);
+		const referenceKey = order[index];
+		const reference = heads.find((head) => head.dataset.column === referenceKey)
+			?? (this.model?.windowed
+				? this.headerEl.querySelector<HTMLElement>('.views-kanban-column-spacer.is-end')
+				: null);
 		const marker = createDiv({ cls: 'views-kanban-drop-marker is-column' });
-		this.headerEl.insertBefore(marker, heads[index] ?? null);
+		this.headerEl.insertBefore(marker, reference);
 	}
 
 	private resolveColumnDropIndex(draggedKey: string, clientX: number): number {
 		const heads = this.columnHeadElements(draggedKey);
+		const order = (this.model?.columns ?? []).map((column) => column.key).filter((key) => key !== draggedKey);
 		for (let index = 0; index < heads.length; index += 1) {
 			const rect = heads[index].getBoundingClientRect();
-			if (clientX < rect.left + rect.width / 2) return index;
+			if (clientX < rect.left + rect.width / 2) return Math.max(0, order.indexOf(heads[index].dataset.column ?? ''));
 		}
-		return heads.length;
+		const lastKey = heads.length ? heads[heads.length - 1].dataset.column ?? '' : '';
+		const lastIndex = order.indexOf(lastKey);
+		return lastIndex >= 0 ? lastIndex + 1 : order.length;
 	}
 
 	/** Swimlanes reorder along the block axis, so the marker is a horizontal bar in the body. */
@@ -630,12 +1045,36 @@ export class KanbanRenderer {
 		window.cancelAnimationFrame(this.autoScrollFrame);
 		this.autoScrollFrame = null;
 	}
+
+	private detachDragListeners(): void {
+		window.removeEventListener('pointermove', this.handlePointerMove);
+		window.removeEventListener('pointerup', this.handlePointerUp);
+		window.removeEventListener('pointercancel', this.handlePointerUp);
+	}
+
+	/** Remove global gesture state when the view is torn down mid-drag. */
+	private cancelDrag(): void {
+		const state = this.dragState;
+		this.dragState = null;
+		this.detachDragListeners();
+		this.stopAutoScroll();
+		if (!state) return;
+		state.ghostEl?.remove();
+		this.rootEl.removeClass('is-dragging');
+		this.clearDropMarkers();
+		if (state.kind === 'card') state.cardEl.removeClass('is-dragging');
+		else if (state.kind === 'column') this.columnHeadElement(state.key)?.removeClass('is-dragging');
+		else this.laneHeadElement(state.key)?.removeClass('is-dragging');
+	}
 }
 
 interface CardDragState {
 	kind: 'card';
 	cardId: string;
 	cardEl: HTMLElement;
+	sourceColumnKey: string;
+	sourceLaneKey: string;
+	sourceIndex: number;
 	startX: number;
 	startY: number;
 	moved: boolean;
@@ -670,3 +1109,17 @@ interface LaneDragState {
 }
 
 type DragState = CardDragState | ColumnDragState | LaneDragState;
+
+interface WindowedCellView {
+	el: HTMLElement;
+	cards: Map<string, HTMLElement>;
+	estimatedHeight: number;
+	start: number;
+	end: number;
+}
+
+interface WindowedLaneView {
+	headEl: HTMLElement;
+	rowEl: HTMLElement;
+	cells: Map<string, WindowedCellView>;
+}

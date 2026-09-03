@@ -1,4 +1,5 @@
 import { isInteractiveTarget } from '../ui/EntryInteractions';
+import { reportPerformance } from '../performance/metrics';
 
 /**
  * DOM only. Modelled on `SearchRenderer`: the same subgrid-per-row layout so
@@ -316,6 +317,7 @@ export class CmsRenderer {
 	}
 
 	private renderResults(): void {
+		const startedAt = performance.now();
 		this.resultsEl.empty();
 		this.rowEls.clear();
 		this.visiblePaths = [];
@@ -353,6 +355,11 @@ export class CmsRenderer {
 			}
 		}
 		this.renderPagination(start, total, pageSize);
+		reportPerformance('cms rows render', startedAt, {
+			total,
+			mounted: this.visiblePaths.length,
+			pageSize,
+		});
 	}
 
 	private buildRowEl(row: CmsRow): HTMLElement {

@@ -115,6 +115,7 @@ export const VIEW_DEFINITIONS: readonly ViewDefinition[] = [
 export function registerViews(plugin: ViewsPlugin): boolean {
 	let allRegistered = true;
 	for (const view of VIEW_DEFINITIONS) {
+		if (plugin.settings.hiddenViewTypes.includes(view.type)) continue;
 		const registered = plugin.registerBasesView(view.type, {
 			name: view.name,
 			icon: view.icon,

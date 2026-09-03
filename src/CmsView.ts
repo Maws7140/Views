@@ -65,6 +65,7 @@ import { readRawFrontmatter } from './ui/writeProperty';
 import { RenderScheduler } from './performance/RenderScheduler';
 import { TaskNotesBridge } from './integrations/TaskNotesBridge';
 import type ViewsPlugin from './main';
+import { reportPerformance } from './performance/metrics';
 
 /**
  * The CMS view, per `TaskNotes/Tasks/CMS View.md`: a Bases view that turns
@@ -212,6 +213,7 @@ export class CmsView extends BasesView {
 	}
 
 	private flushDataUpdate(): void {
+		const startedAt = performance.now();
 		this.titleProp = this.config.getAsPropertyId('titleProperty') ?? ('file.name' as BasesPropertyId);
 		this.displayColumns = this.config.getOrder().filter((property) => property !== this.titleProp);
 		const palette = this.valuePalette();
@@ -225,7 +227,13 @@ export class CmsView extends BasesView {
 				}
 			}
 		}
-		this.renderer.update(this.buildModel(appearance));
+		const model = this.buildModel(appearance);
+		this.renderer.update(model);
+		reportPerformance('cms update', startedAt, {
+			rows: this.allMatchingPaths.length,
+			groups: model.groups.length,
+			columns: model.columns.length,
+		});
 	}
 
 	private buildModel(appearance: CollectionAppearanceConfig): CmsModel {

@@ -2,7 +2,7 @@ import type { ColorPackId } from '../table-colors/palettes';
 import type { TimelineViewportState } from '../types';
 import { deserializeHistoryBatch, serializeHistoryBatch, type SerializedHistoryBatch } from '../logic/cmsHistory';
 
-export const SETTINGS_VERSION = 9;
+export const SETTINGS_VERSION = 11;
 
 /** Remembered viewports are a convenience, not data. Keep the list bounded. */
 const MAX_REMEMBERED_VIEWPORTS = 60;
@@ -26,6 +26,10 @@ export interface ViewsPluginSettings {
 	tableColorEnabledProperties: string[];
 	tableColorDisabledBases: string[];
 	horizontalViewTabsEnabled: boolean;
+	/** Experimental rollback flag for the bounded/keyed Kanban renderer. */
+	kanbanWindowingEnabled: boolean;
+	/** View type ids omitted from Bases registration on the next plugin load. */
+	hiddenViewTypes: string[];
 	timelineViewports: Record<string, TimelineViewportState & { updatedAt: number }>;
 	/**
 	 * An override wins unconditionally over the automatic assigner, keyed by
@@ -49,6 +53,8 @@ export const DEFAULT_SETTINGS: ViewsPluginSettings = {
 	customPalette: '#787774, #9f6b53, #d9730d, #cb912f, #448361, #337ea9, #9065b0, #c14c8a, #d44c47',
 	tableColorEnabledProperties: [], tableColorDisabledBases: [],
 	horizontalViewTabsEnabled: true,
+	kanbanWindowingEnabled: false,
+	hiddenViewTypes: [],
 	timelineViewports: {},
 	propertyValueColorOverrides: {},
 	viewTypeMigrationDone: false,
@@ -110,6 +116,21 @@ export function migrateSettings(raw: unknown): { settings: ViewsPluginSettings; 
 			.filter((value): value is string => typeof value === 'string')
 			.map((value) => value.trim())
 			.filter(Boolean);
+	}
+	if (!Array.isArray(settings.hiddenViewTypes)) {
+		settings.hiddenViewTypes = [];
+		changed = true;
+	} else {
+		const original = settings.hiddenViewTypes;
+		settings.hiddenViewTypes = [...new Set(original
+			.filter((value): value is string => typeof value === 'string')
+			.map((value) => value.trim())
+			.filter(Boolean))].sort();
+		if (JSON.stringify(settings.hiddenViewTypes) !== JSON.stringify(original)) changed = true;
+	}
+	if (typeof settings.kanbanWindowingEnabled !== 'boolean') {
+		settings.kanbanWindowingEnabled = false;
+		changed = true;
 	}
 	const overrides = settings.propertyValueColorOverrides;
 	if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) {

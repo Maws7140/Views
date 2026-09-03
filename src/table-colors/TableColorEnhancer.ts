@@ -133,7 +133,18 @@ export class TableColorEnhancer extends Component {
 
 	/** Views' own view roots paint themselves and never need decorating here. */
 	private isOwnView(element: Element): boolean {
-		return element.closest('.tl-root, .views-collection-shell, .views-kanban, .views-heatmap') !== null;
+		return element.closest([
+			'.tl-root',
+			'.views-collection-shell',
+			'.views-kanban',
+			'.views-heatmap',
+			'.views-calendar-host',
+			'.views-raycast-host',
+			'.views-graph-host',
+			'.views-tree',
+			'.views-tree-canvas',
+			'.views-cms-host',
+		].join(', ')) !== null;
 	}
 
 	private queueElement(element: Element): void {
