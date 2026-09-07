@@ -1,10 +1,20 @@
-import { setIcon } from 'obsidian';
+﻿import { setIcon } from 'obsidian';
 import { isInteractiveTarget } from '../ui/EntryInteractions';
 import { reportPerformance } from '../performance/metrics';
+import { calculateColumnWindow, calculateOffsetVirtualWindow, reconcileVirtualKeys } from '../performance/VirtualGrid';
 
 // This view was called Raycast before it was renamed to Search. The DOM class
 // prefix stays `views-ray-*`: renaming it touches roughly 40 selectors in
 // styles.css for no user-visible gain and risks a missed one.
+
+export interface SearchEntryRecord {
+	path: string;
+	mtime: number;
+	/** Cheap fallback until the incremental index has projected property text. */
+	identityText: string;
+	/** Mutated in place so every grouped occurrence sees an index update. */
+	searchText: string;
+}
 
 export interface SearchRow {
 	path: string;
@@ -13,14 +23,11 @@ export interface SearchRow {
 	 * with the same path, so DOM identity and selection have to key on this
 	 * instead of the path alone. */
 	key: string;
-	title: string;
-	subtitle: string;
-	/** Ordered icon candidates from the shared resolver, most specific first.
-	 * Empty when the view has icons switched off. */
-	icons: string[];
-	/** Everything the query is matched against, lowercased once when built. */
-	searchText: string;
+	/** Persistent per-file data. Group rows are only lightweight placements. */
+	record: SearchEntryRecord;
 }
+
+export interface SearchRowPresentation { title: string; subtitle: string; icons: string[] }
 
 export interface SearchGroup {
 	key: string;
@@ -73,9 +80,6 @@ export interface SearchModel {
 	emptyNotice: string;
 	/** 0 means off: every filtered row renders, same as before pagination existed. */
 	pageSize: number;
-	/** Pagination turned itself on because the base is large and the user never
-	 * touched the setting. Surfaced in the pagination bar so it is not mysterious. */
-	autoPaginated: boolean;
 	/** Everything that changes the resolved width of a property column: the
 	 * property set, density, whether values are shown, whether colors are on.
 	 * Column measurement is re-run only when this changes, never on scroll or
@@ -94,6 +98,9 @@ export interface SearchModel {
 	 * written to `--views-ray-content-lines`. Meaningless with no content
 	 * column, but harmless to always set. */
 	contentLines: number;
+	/** Large-result table windowing. Kept on the model so small fixtures and
+	 * renderer-level tests can still exercise the progressive fallback. */
+	windowed: boolean;
 }
 
 /** Fired once, on pointer release (or a double-click reset), never on every
@@ -114,10 +121,11 @@ export interface SearchCallbacks {
 	copyLink(path: string): void;
 	reveal(path: string): void;
 	menu(path: string, anchor: HTMLElement): void;
+	present(path: string): SearchRowPresentation;
 	/** Returns true when the row has a list-valued property, so the caller can
 	 * mark the row without the style engine tracking a `:has()` invalidation on
 	 * every row subtree. */
-	renderProperties(containerEl: HTMLElement, path: string): boolean;
+	renderPropertyCell(cellEl: HTMLElement, path: string, columnIndex: number): boolean;
 	/** Paints the first candidate in the chain that resolves. The renderer
 	 * holds the specs but not the resolution rules, which live in one place
 	 * (`renderCollectionIcon`) for the whole plugin. */
@@ -131,6 +139,10 @@ export interface SearchCallbacks {
 	onVisibleRowsChange?(paths: string[]): void;
 	/** See `ColumnWidthChange`. */
 	onColumnWidthChange?(change: ColumnWidthChange): void;
+	/** A column header was dragged to a new position. `fromIndex` indexes
+	 * `model.columns`; `toBoundary` is a boundary index in
+	 * `0..columns.length`. Same contract as `CmsCallbacks.onColumnOrderChange`. */
+	onColumnOrderChange?(fromIndex: number, toBoundary: number): void;
 }
 
 /** Title column width, in pixels. `DEFAULT` matches the rem value the CSS
@@ -147,6 +159,14 @@ export const MAX_TITLE_COLUMN_WIDTH = 640;
  * paragraph, and a property column only needs enough room not to vanish. */
 export const MIN_COLUMN_WIDTH = 60;
 export const MAX_COLUMN_WIDTH = 960;
+
+interface SearchRowDomState {
+	key: string;
+	mainEl: HTMLElement;
+	modelVersion: number;
+	/** Cells stay keyed by logical column while detached horizontally. */
+	cells: Map<number, HTMLElement>;
+}
 
 /** A content column is never measured against its own text (a wrapped
  * paragraph's `max-content` width is enormous, see `measureAndFreezeColumns`),
@@ -184,11 +204,11 @@ const EMPTY_MODEL: SearchModel = {
 	placeholder: 'Search',
 	emptyNotice: '',
 	pageSize: 0,
-	autoPaginated: false,
 	columnSignature: '',
 	hasContentColumns: false,
 	titleColumnWidth: null,
 	contentLines: 3,
+	windowed: false,
 };
 
 /** Below this many rows on one page, everything renders synchronously in one
@@ -203,6 +223,16 @@ const FRAME_BUDGET_MS = 8;
 /** Real debounce, not a per-frame scheduler: a keystroke should not pay for a
  * DOM rebuild until typing actually pauses. */
 const INPUT_DEBOUNCE_MS = 120;
+const VIRTUAL_ROW_HEIGHT = 44;
+const VIRTUAL_COMPACT_ROW_HEIGHT = 32;
+const VIRTUAL_HEADING_HEIGHT = 32;
+const VIRTUAL_CONTENT_LINE_HEIGHT = 18;
+const VIRTUAL_POOL_LIMIT = 96;
+/** How far a pointer must travel sideways on a header before the gesture
+ * counts as a column drag rather than a stray click or the start of a pan.
+ * Same value as CmsRenderer — enough to distinguish intent from a stray
+ * wiggle, small enough not to feel sluggish. */
+const REORDER_DRAG_THRESHOLD_PX = 6;
 
 type RenderItem =
 	| { kind: 'heading'; text: string; continued: boolean }
@@ -237,6 +267,7 @@ export class SearchRenderer {
 	 * point at a row that is not drawn. Populated in full even while progressive
 	 * rendering has not built the DOM for every one of them yet. */
 	private visible: SearchRow[] = [];
+	private readonly visibleRowsByKey = new Map<string, SearchRow>();
 	private selected = 0;
 	private selectedKey: string | null = null;
 	private page = 0;
@@ -246,6 +277,21 @@ export class SearchRenderer {
 	private anchorIndex = 0;
 	private lastFilteredTotal = 0;
 	private readonly rowEls = new Map<string, HTMLElement>();
+	/** Bounded keyed DOM window, active for large continuous Search results. */
+	private virtualItems: RenderItem[] = [];
+	/** Prefix-sum geometry for fixed table rows interleaved with headings. */
+	private virtualOffsets: number[] = [];
+	private readonly virtualEls = new Map<string, HTMLElement>();
+	private readonly virtualPool: HTMLElement[] = [];
+	private readonly rowDomStates = new WeakMap<HTMLElement, SearchRowDomState>();
+	/** Native Bases Table pattern: one stable element owns the full scroll
+	 * height while the small keyed row window is absolutely positioned inside
+	 * it. Window changes therefore never add/remove document-flow height. */
+	private readonly virtualCanvasEl = document.createElement('div');
+	private virtualScrollFrame: number | null = null;
+	private activeColumnIndexes: number[] | null = null;
+	private activeColumnWindowKey = '';
+	private modelVersion = 0;
 
 	/** Incremental refine: when the new query extends the previous one, the new
 	 * result set is a subset of it, so filtering the previous filtered groups
@@ -291,6 +337,13 @@ export class SearchRenderer {
 	 * set in script (`syncResizeHandleHeight`), since `height: 100%` would
 	 * resolve against the visible box, not the scrollable content. */
 	private readonly resizeHandleEls: HTMLElement[] = [];
+	/** Drop indicator for column reordering: 2 px vertical bar that tracks
+	 * the nearest boundary as a header is dragged. */
+	private readonly dropIndicatorEl: HTMLElement;
+	/** Left offset (in the scroll container coordinate space) for each
+	 * drop boundary, built in applyColumnLayout alongside the grip
+	 * positions. One per resize grip plus one virtual end boundary. */
+	private boundaryLeftsPx: number[] = [];
 	/** Resolved pixel width of every track, title first: index 0 is the
 	 * title, index `i + 1` is `model.columns[i]`. The one array both
 	 * `grid-template-columns` and every grip's `left` are built from in
@@ -307,6 +360,7 @@ export class SearchRenderer {
 
 	constructor(containerEl: HTMLElement, private readonly callbacks: SearchCallbacks) {
 		this.rootEl = containerEl.createDiv({ cls: 'views-ray' });
+		this.virtualCanvasEl.className = 'views-ray-virtual-canvas';
 		const searchEl = this.rootEl.createDiv({ cls: 'views-ray-search' });
 		setIcon(searchEl.createSpan({ cls: 'views-ray-search-icon' }), 'lucide-search');
 		this.inputEl = searchEl.createEl('input', {
@@ -314,6 +368,9 @@ export class SearchRenderer {
 			attr: { type: 'text', placeholder: 'Search', spellcheck: 'false' },
 		});
 		this.resultsEl = this.rootEl.createDiv({ cls: 'views-ray-results' });
+		this.dropIndicatorEl = document.createElement('div');
+		this.dropIndicatorEl.className = 'views-ray-drop-indicator';
+		this.dropIndicatorEl.setAttribute('aria-hidden', 'true');
 		this.headerEl = document.createElement('div');
 		this.headerEl.className = 'views-ray-header';
 		this.paginationEl = this.rootEl.createDiv({ cls: 'views-ray-pagination' });
@@ -355,14 +412,20 @@ export class SearchRenderer {
 		// user scrolls, the other half of bounding `notifyVisibleRows` to the
 		// viewport: without this, a row scrolled into view would sit unresolved
 		// until the next unrelated render.
-		this.resultsEl.addEventListener('scroll', () => this.scheduleVisibleRowsNotify());
+		this.resultsEl.addEventListener('scroll', () => {
+			if (this.virtualItems.length) this.scheduleVirtualWindow();
+			else this.scheduleVisibleRowsNotify();
+		});
 	}
 
 	update(model: SearchModel): void {
 		this.model = model;
+		this.modelVersion += 1;
 		this.inputEl.placeholder = model.placeholder;
 		this.rootEl.toggleClass('is-compact', model.density === 'compact');
 		this.resultsEl.style.setProperty('--views-ray-content-lines', String(model.contentLines));
+		this.resultsEl.style.setProperty('--views-ray-virtual-row-height', `${this.virtualRowHeight()}px`);
+		this.resultsEl.style.setProperty('--views-ray-virtual-heading-height', `${VIRTUAL_HEADING_HEIGHT}px`);
 		// A real layout read, deliberately not done inside `applyColumnLayout`:
 		// this runs once per data refresh or config change, not on every
 		// pointer-move sample of a drag.
@@ -392,6 +455,28 @@ export class SearchRenderer {
 		}
 	}
 
+	/** Repaint only mounted rows whose asynchronously resolved content changed.
+	 * This bypasses filtering, pagination, measurement and full-model rendering. */
+	refreshRows(paths: readonly string[]): void {
+		if (!paths.length) return;
+		const changed = new Set(paths);
+		for (const [key, rowEl] of this.rowEls) {
+			const path = rowEl.dataset.path;
+			if (!path || !changed.has(path)) continue;
+			const row = this.visibleRowsByKey.get(key);
+			if (row) this.populateRowEl(rowEl, row, true);
+		}
+		this.paintSelection();
+	}
+
+	refreshFilterAfterIndex(): void {
+		// Indexing can add matches, so the previous result is no longer a safe
+		// starting subset, even if the query itself has not changed.
+		this.lastQuery = '';
+		this.lastFilteredGroups = [];
+		if (this.query.trim()) this.renderResults();
+	}
+
 	focusSearch(): void {
 		this.inputEl.focus();
 	}
@@ -401,9 +486,11 @@ export class SearchRenderer {
 		this.cancelPendingRowQueue();
 		if (this.measureFrame !== null) window.cancelAnimationFrame(this.measureFrame);
 		if (this.visibleRowsNotifyFrame !== null) window.cancelAnimationFrame(this.visibleRowsNotifyFrame);
+		if (this.virtualScrollFrame !== null) window.cancelAnimationFrame(this.virtualScrollFrame);
 		this.resizeObserver.disconnect();
 		for (const handleEl of this.resizeHandleEls) handleEl.remove();
 		this.resizeHandleEls.length = 0;
+		this.dropIndicatorEl.remove();
 		this.rootEl.remove();
 	}
 
@@ -575,16 +662,27 @@ export class SearchRenderer {
 	private syncHeader(): void {
 		this.headerEl.empty();
 		this.headerEl.createDiv({ cls: 'views-ray-header-cell', text: this.model.titleLabel });
-		for (const column of this.trackColumns()) {
-			this.headerEl.createDiv({ cls: 'views-ray-header-cell', text: column.label });
-		}
+		this.trackColumns().forEach((column, columnIndex) => {
+			const cellEl = this.headerEl.createDiv({ cls: 'views-ray-header-cell', text: column.label });
+			cellEl.classList.add('is-reorderable');
+			cellEl.setAttribute('title', `${column.label} (drag to move this column)`);
+			cellEl.addEventListener('pointerdown', (event) =>
+				this.handleReorderPointerDown(event, columnIndex, cellEl));
+		});
 	}
 
 	private renderResults(): void {
 		const startedAt = performance.now();
+		this.releaseVirtualElements();
+		// `model.windowed` means the large-result renderer is available, not that
+		// this particular filtered result is using it. Leaving the class on for a
+		// small/limited result absolutely positions ordinary flow rows at top: 0,
+		// collapsing every row into one line.
+		this.rootEl.removeClass('is-windowed');
 		this.resultsEl.empty();
 		this.rowEls.clear();
 		this.visible = [];
+		this.visibleRowsByKey.clear();
 		this.renderGeneration += 1;
 		this.cancelPendingRowQueue();
 		// `resultsEl.empty()` above just removed every grip and the header along
@@ -595,6 +693,7 @@ export class SearchRenderer {
 		// of any heading or row appended below.
 		if (this.model.showHeaderRow) this.resultsEl.appendChild(this.headerEl);
 		for (const handleEl of this.resizeHandleEls) this.resultsEl.appendChild(handleEl);
+		this.resultsEl.appendChild(this.dropIndicatorEl);
 		const query = this.query.trim().toLowerCase();
 
 		// Launcher mode is a state, not a layout: the results are withheld until
@@ -622,7 +721,7 @@ export class SearchRenderer {
 		let total = 0;
 		for (const group of source) {
 			const rows = query
-				? group.rows.filter((row) => row.searchText.includes(query))
+				? group.rows.filter((row) => row.record.searchText.includes(query))
 				: group.rows;
 			if (!rows.length) continue;
 			filteredGroups.push({ key: group.key, rows });
@@ -659,12 +758,18 @@ export class SearchRenderer {
 			}
 			for (const row of pageRows) items.push({ kind: 'row', row });
 			this.visible.push(...pageRows);
+			for (const row of pageRows) this.visibleRowsByKey.set(row.key, row);
 		}
 
 		if (!total) {
 			this.renderNotice(query
 				? `No result for "${this.query.trim()}"`
 				: this.model.emptyNotice || 'Nothing to show');
+		} else if (this.model.windowed && items.length >= LARGE_RESULT_THRESHOLD) {
+			this.rootEl.addClass('is-windowed');
+			this.virtualItems = items;
+			this.rebuildVirtualOffsets();
+			this.renderVirtualWindow(true);
 		} else if (items.length >= LARGE_RESULT_THRESHOLD) {
 			const synchronousCount = Math.min(items.length, INITIAL_SYNC_ITEMS);
 			this.renderItemsRange(items, 0, synchronousCount);
@@ -690,7 +795,127 @@ export class SearchRenderer {
 		this.renderFooter();
 		this.syncResizeHandleHeight();
 		this.notifyVisibleRows();
-		reportPerformance('search render', startedAt, { rows: this.visible.length, groups: filteredGroups.length });
+		reportPerformance('search render', startedAt, { rows: this.visible.length, groups: filteredGroups.length, mounted: this.rowEls.size });
+	}
+
+	private virtualRowHeight(): number {
+		const base = this.model.density === 'compact' ? VIRTUAL_COMPACT_ROW_HEIGHT : VIRTUAL_ROW_HEIGHT;
+		return this.model.hasContentColumns
+			? base + Math.max(0, this.model.contentLines - 1) * VIRTUAL_CONTENT_LINE_HEIGHT
+			: base;
+	}
+
+	private rebuildVirtualOffsets(): void {
+		const rowHeight = this.virtualRowHeight();
+		this.virtualOffsets = [0];
+		for (const item of this.virtualItems) {
+			const height = item.kind === 'heading' ? VIRTUAL_HEADING_HEIGHT : rowHeight;
+			this.virtualOffsets.push(this.virtualOffsets[this.virtualOffsets.length - 1] + height);
+		}
+	}
+
+	private scheduleVirtualWindow(): void {
+		if (!this.virtualItems.length || this.virtualScrollFrame !== null) return;
+		this.virtualScrollFrame = window.requestAnimationFrame(() => {
+			this.virtualScrollFrame = null;
+			this.renderVirtualWindow();
+		});
+	}
+
+	/** The scroll path performs no row layout reads: exact prefix-sum geometry
+	 * drives the window and overscan absorbs fast input between frames. */
+	private renderVirtualWindow(syncGripHeight = false): void {
+		if (!this.virtualItems.length) return;
+		const startedAt = performance.now();
+		const totalHeight = this.virtualOffsets[this.virtualOffsets.length - 1] ?? 0;
+		this.virtualCanvasEl.style.height = `${totalHeight}px`;
+		if (!this.virtualCanvasEl.isConnected) this.resultsEl.appendChild(this.virtualCanvasEl);
+		const canvasTop = this.virtualCanvasEl.offsetTop;
+		const windowed = calculateOffsetVirtualWindow(
+			this.virtualOffsets,
+			Math.max(0, this.resultsEl.scrollTop - canvasTop),
+			this.resultsEl.clientHeight,
+			10,
+		);
+		const entries = this.virtualItems.slice(windowed.start, windowed.end);
+		const columnIndexes = this.visiblePropertyColumnIndexes();
+		const columnWindowKey = columnIndexes.join(',');
+		const columnsChanged = columnWindowKey !== this.activeColumnWindowKey;
+		this.activeColumnIndexes = columnIndexes;
+		this.activeColumnWindowKey = columnWindowKey;
+		const keys = entries.map((item, offset) => item.kind === 'row'
+			? item.row.key
+			: `heading:${windowed.start + offset}:${item.text}`);
+		const previous = [...this.virtualEls.keys()];
+		const departed = reconcileVirtualKeys(previous, keys).departed;
+		this.rowEls.clear();
+		let cursor = this.virtualCanvasEl.firstChild;
+		for (let index = 0; index < entries.length; index += 1) {
+			const item = entries[index];
+			const key = keys[index];
+			let element = this.virtualEls.get(key);
+			if (!element) {
+				element = this.virtualPool.pop() ?? document.createElement('div');
+				this.virtualEls.set(key, element);
+				this.populateVirtualElement(element, item);
+			} else if (columnsChanged && item.kind === 'row') this.populateVirtualElement(element, item);
+			const absoluteIndex = windowed.start + index;
+			element.style.top = `${this.virtualOffsets[absoluteIndex] ?? 0}px`;
+			element.style.height = `${(this.virtualOffsets[absoluteIndex + 1] ?? 0) - (this.virtualOffsets[absoluteIndex] ?? 0)}px`;
+			if (item.kind === 'row') element.style.gridTemplateColumns = this.resultsEl.style.gridTemplateColumns;
+			else element.style.removeProperty('grid-template-columns');
+			if (item.kind === 'row') this.rowEls.set(item.row.key, element);
+			// Retained overlap normally already occupies the correct slot. Only
+			// insert newly entered or genuinely displaced elements; do not detach
+			// and append the whole window on every wheel event.
+			if (cursor === element) cursor = cursor.nextSibling;
+			else this.virtualCanvasEl.insertBefore(element, cursor);
+		}
+		// Remove outgoing rows only after replacements are in place. At the end
+		// of the list, shrinking before growing would briefly lower scrollHeight
+		// and let the browser clamp scrollTop, producing visible reverse jumps.
+		for (const key of departed) {
+			const element = this.virtualEls.get(key);
+			if (element) this.poolVirtualElement(element);
+			this.virtualEls.delete(key);
+		}
+		if (syncGripHeight) this.syncResizeHandleHeight();
+		this.notifyVisibleRows();
+		reportPerformance('search virtual window', startedAt, {
+			total: this.visible.length,
+			mountedRows: this.rowEls.size,
+			mountedCells: this.rowEls.size * (1 + columnIndexes.length),
+			pool: this.virtualPool.length,
+		});
+	}
+
+	private populateVirtualElement(element: HTMLElement, item: RenderItem): void {
+		if (item.kind === 'heading') {
+			this.rowDomStates.delete(element);
+			element.empty();
+			element.removeAttribute('data-key');
+			element.removeAttribute('data-path');
+			element.className = 'views-ray-group';
+			element.textContent = item.continued ? `${item.text} (continued)` : item.text;
+			element.classList.toggle('is-continued', item.continued);
+			return;
+		}
+		this.populateRowEl(element, item.row);
+	}
+
+	private poolVirtualElement(element: HTMLElement): void {
+		element.remove();
+		if (this.virtualPool.length < VIRTUAL_POOL_LIMIT) this.virtualPool.push(element);
+	}
+
+	private releaseVirtualElements(): void {
+		for (const element of this.virtualEls.values()) this.poolVirtualElement(element);
+		this.virtualEls.clear();
+		this.virtualItems = [];
+		this.virtualOffsets = [];
+		this.activeColumnIndexes = null;
+		this.activeColumnWindowKey = '';
+		this.virtualCanvasEl.remove();
 	}
 
 	/** The single call site for `onVisibleRowsChange`, reached from both exits
@@ -725,9 +950,12 @@ export class SearchRenderer {
 		// at the old height forever, and the list could only ever grow, never
 		// shrink (e.g. turning the rows-per-page slider down). One read either
 		// way, since the collapse itself is a write, not a read.
+		const indicatorVisible = this.dropIndicatorEl.classList.contains('is-visible');
 		for (const handleEl of this.resizeHandleEls) handleEl.style.height = '0px';
+		if (!indicatorVisible) this.dropIndicatorEl.style.height = '0px';
 		const height = `${this.resultsEl.scrollHeight}px`;
 		for (const handleEl of this.resizeHandleEls) handleEl.style.height = height;
+		this.dropIndicatorEl.style.height = height;
 	}
 
 	/** Reported set is bounded to what is actually on screen plus a scroll
@@ -738,6 +966,7 @@ export class SearchRenderer {
 	 * row not yet within the margin still fills in once it comes into view. */
 	private notifyVisibleRows(): void {
 		if (!this.model.hasContentColumns) return;
+		if (this.virtualItems.length && !(this.activeColumnIndexes ?? []).some((index) => this.model.columns[index]?.kind === 'content')) return;
 		this.callbacks.onVisibleRowsChange?.(this.computeOnScreenPaths());
 	}
 
@@ -754,7 +983,9 @@ export class SearchRenderer {
 		const bottom = this.resultsEl.scrollTop + this.resultsEl.clientHeight + marginPx;
 		const paths: string[] = [];
 		for (const rowEl of this.rowEls.values()) {
-			const rowTop = rowEl.offsetTop;
+			const rowTop = this.virtualItems.length
+				? this.virtualCanvasEl.offsetTop + rowEl.offsetTop
+				: rowEl.offsetTop;
 			// `rowEls` is insertion ordered and rows are appended in document
 			// order, so `offsetTop` only increases: once past the bottom of the
 			// window there is nothing further to find. Without this the walk is
@@ -793,9 +1024,6 @@ export class SearchRenderer {
 			cls: 'views-ray-page-position',
 			text: `Page ${this.page + 1} of ${pageCount}`,
 		});
-		if (this.model.autoPaginated) {
-			infoEl.createSpan({ cls: 'views-ray-page-auto', text: 'Paginated automatically' });
-		}
 		const navEl = this.paginationEl.createDiv({ cls: 'views-ray-page-nav' });
 		const atStart = this.page <= 0;
 		const atEnd = start + shown >= total;
@@ -846,21 +1074,94 @@ export class SearchRenderer {
 
 	private buildRowEl(row: SearchRow): HTMLElement {
 		const rowEl = document.createElement('div');
-		rowEl.className = 'views-ray-row';
+		this.populateRowEl(rowEl, row);
+		return rowEl;
+	}
+
+	/** Reconciles one pooled row by key. A retained row keeps its title and cell
+	 * DOM; horizontal scrolling only detaches/reattaches the logical cells that
+	 * enter or leave the column window. */
+	private populateRowEl(rowEl: HTMLElement, row: SearchRow, forceCells = false): void {
+		let state = this.rowDomStates.get(rowEl);
+		if (!state || state.key !== row.key) {
+			rowEl.empty();
+			rowEl.className = 'views-ray-row';
+			const mainEl = rowEl.createDiv({ cls: 'views-ray-row-main' });
+			mainEl.style.gridColumn = '1';
+			state = { key: row.key, mainEl, modelVersion: this.modelVersion, cells: new Map() };
+			this.rowDomStates.set(rowEl, state);
+			this.paintRowMain(mainEl, row.path);
+			forceCells = true;
+		} else if (state.modelVersion !== this.modelVersion) {
+			state.modelVersion = this.modelVersion;
+			this.paintRowMain(state.mainEl, row.path);
+			// A logical column index may now refer to a different property. Do not
+			// resurrect a detached cell rendered against the previous model.
+			for (const cellEl of state.cells.values()) cellEl.remove();
+			state.cells.clear();
+			forceCells = true;
+		}
 		rowEl.dataset.key = row.key;
 		rowEl.dataset.path = row.path;
-		const mainEl = rowEl.createDiv({ cls: 'views-ray-row-main' });
-		if (row.icons.length) this.callbacks.renderIcon(mainEl.createSpan({ cls: 'views-ray-icon' }), row.icons);
-		mainEl.createSpan({ cls: 'views-ray-title', text: row.title });
-		if (row.subtitle) mainEl.createSpan({ cls: 'views-ray-subtitle', text: row.subtitle });
-		// The cells go straight into the row: a wrapper around them would be one
-		// grid item and the columns inside it would be its own, not the list's.
-		if (this.model.showProperties) {
-			const hasList = this.callbacks.renderProperties(rowEl, row.path);
-			rowEl.toggleClass('has-list', hasList);
+		const desired = this.model.showProperties
+			? (this.activeColumnIndexes ?? this.model.columns.map((_, index) => index))
+			: [];
+		const desiredSet = new Set(desired);
+		for (const [index, cellEl] of state.cells) {
+			if (!desiredSet.has(index) && cellEl.isConnected) cellEl.remove();
 		}
+		let hasList = false;
+		for (const index of desired) {
+			let cellEl = state.cells.get(index);
+			const created = !cellEl;
+			if (!cellEl) {
+				cellEl = document.createElement('div');
+				state.cells.set(index, cellEl);
+			}
+			if (created || forceCells) {
+				try {
+					hasList = this.callbacks.renderPropertyCell(cellEl, row.path, index) || hasList;
+				} catch (error) {
+					// A single malformed/custom property value must not abort the whole
+					// virtual window and leave Search blank.
+					cellEl.empty();
+					cellEl.className = 'views-ray-prop is-error';
+					cellEl.style.gridColumn = String(index + 2);
+					console.error('[Views] Search cell render failed', { path: row.path, index, error });
+				}
+			}
+			else hasList = cellEl.classList.contains('is-top-aligned') || hasList;
+			// Appending an existing child moves rather than recreates it and keeps
+			// DOM order aligned with logical column order after a sideways scroll.
+			rowEl.appendChild(cellEl);
+		}
+		rowEl.toggleClass('has-list', hasList);
 		this.rowEls.set(row.key, rowEl);
-		return rowEl;
+	}
+
+	private paintRowMain(mainEl: HTMLElement, path: string): void {
+		mainEl.empty();
+		let presentation: SearchRowPresentation;
+		try {
+			presentation = this.callbacks.present(path);
+		} catch (error) {
+			console.error('[Views] Search row presentation failed', { path, error });
+			presentation = { title: path.split('/').pop()?.replace(/\.[^.]+$/, '') || path, subtitle: '', icons: [] };
+		}
+		if (presentation.icons.length) this.callbacks.renderIcon(mainEl.createSpan({ cls: 'views-ray-icon' }), presentation.icons);
+		mainEl.createSpan({ cls: 'views-ray-title', text: presentation.title });
+		if (presentation.subtitle) mainEl.createSpan({ cls: 'views-ray-subtitle', text: presentation.subtitle });
+	}
+
+	private visiblePropertyColumnIndexes(): number[] {
+		if (!this.model.showProperties) return [];
+		return calculateColumnWindow(
+			this.columnWidthsPx.slice(1),
+			this.columnWidthsPx[0] ?? 0,
+			this.gapPx,
+			this.resultsEl.scrollLeft,
+			this.resultsEl.clientWidth,
+		);
 	}
 
 	private queueRemainingItems(items: RenderItem[], start: number, generation: number): void {
@@ -920,6 +1221,14 @@ export class SearchRenderer {
 	 * forces the queue forward, in order, up to and including that row, instead
 	 * of leaving the selection on a row with nothing to paint. */
 	private ensureRendered(key: string): void {
+		if (this.virtualItems.length) {
+			const itemIndex = this.virtualItems.findIndex((item) => item.kind === 'row' && item.row.key === key);
+			if (itemIndex >= 0) {
+				this.resultsEl.scrollTop = this.virtualCanvasEl.offsetTop + (this.virtualOffsets[itemIndex] ?? 0);
+				this.renderVirtualWindow();
+			}
+			return;
+		}
 		if (this.rowEls.has(key) || !this.pendingItems.length || this.pendingGeneration !== this.renderGeneration) return;
 		while (this.pendingIndex < this.pendingItems.length) {
 			const item = this.pendingItems[this.pendingIndex];
@@ -974,6 +1283,18 @@ export class SearchRenderer {
 			this.measureFrame = null;
 			if (!this.rootEl.isConnected || !this.visible.length) return;
 			this.refreshLayoutMetrics();
+			if (this.virtualItems.length) {
+				// Absolutely positioned rows do not contribute intrinsic sizes to
+				// the parent grid. max-content here measures just the header (or
+				// zero with headers hidden), collapsing otherwise healthy columns.
+				this.measuredSignature = this.model.columnSignature;
+				this.measuredWidth = this.resultsEl.clientWidth;
+				this.rootEl.addClass('is-columns-frozen');
+				this.recomputeColumnWidths();
+				this.applyColumnLayout();
+				this.scheduleVirtualWindow();
+				return;
+			}
 			// Pruned to the columns that still exist before use below, so a
 			// property removed from the view (or renamed) does not keep its old
 			// measured width alive in the map forever.
@@ -1065,7 +1386,9 @@ export class SearchRenderer {
 	 * no layout reads of its own (`refreshLayoutMetrics` is the layout read,
 	 * and it is never called from here). */
 	private applyColumnLayout(): void {
-		this.resultsEl.style.gridTemplateColumns = this.columnWidthsPx.map((width) => `${width}px`).join(' ');
+		const template = this.columnWidthsPx.map((width) => `${width}px`).join(' ');
+		this.resultsEl.style.gridTemplateColumns = template;
+		for (const rowEl of this.rowEls.values()) rowEl.style.gridTemplateColumns = template;
 		let widthSum = 0;
 		for (let i = 0; i < this.resizeHandleEls.length; i += 1) {
 			widthSum += this.columnWidthsPx[i] ?? 0;
@@ -1075,6 +1398,20 @@ export class SearchRenderer {
 			const left = this.paddingLeftPx + widthSum + this.gapPx * i + this.gapPx / 2;
 			this.resizeHandleEls[i].style.left = `${left}px`;
 		}
+		// Build boundary positions for column reordering: one per grip (same
+		// left as the grip), plus one virtual "after last column" boundary so
+		// a drag far right can reach the end of the table.
+		this.boundaryLeftsPx = [];
+		for (let i = 0; i < this.resizeHandleEls.length; i += 1) {
+			this.boundaryLeftsPx.push(parseFloat(this.resizeHandleEls[i].style.left));
+		}
+		// Virtual end boundary: right edge of the last column + half a gap.
+		let totalWidth = 0;
+		for (const w of this.columnWidthsPx) totalWidth += w;
+		const endBoundary = this.paddingLeftPx + totalWidth
+			+ this.gapPx * (this.columnWidthsPx.length - 1)
+			+ this.gapPx / 2;
+		this.boundaryLeftsPx.push(endBoundary);
 	}
 
 	private refreshLayoutMetrics(): void {
@@ -1162,6 +1499,81 @@ export class SearchRenderer {
 		this.emitColumnWidthChange(index, null);
 	}
 
+	// --- Column reorder: drag a property header onto a boundary.
+
+	/**
+	 * Deliberately pointer-driven rather than HTML5 drag and drop. The header
+	 * lives inside the same scroll container as the rows, and a native drag
+	 * would give us a drag image of a grid cell plus a `dragover` stream in
+	 * viewport coordinates that still has to be translated back through
+	 * `scrollLeft` anyway, for none of the benefit.
+	 *
+	 * The drag does not begin on `pointerdown`: it waits for
+	 * `REORDER_DRAG_THRESHOLD_PX` of horizontal movement first. Until that
+	 * point nothing is captured and nothing is prevented, so a touch that was
+	 * really a pan of a table wider than the pane still scrolls the way it
+	 * always did, and the browser cancels our pointer stream on its own.
+	 */
+	private handleReorderPointerDown(event: PointerEvent, index: number, cellEl: HTMLElement): void {
+		if (event.button !== 0) return;
+		const startX = event.clientX;
+		let dragging = false;
+
+		const move = (moveEvent: PointerEvent): void => {
+			if (!dragging) {
+				if (Math.abs(moveEvent.clientX - startX) < REORDER_DRAG_THRESHOLD_PX) return;
+				dragging = true;
+				cellEl.setPointerCapture(moveEvent.pointerId);
+				cellEl.addClass('is-reordering');
+				this.dropIndicatorEl.addClass('is-visible');
+			}
+			this.showDropBoundary(this.boundaryForClientX(moveEvent.clientX));
+		};
+		const end = (endEvent: PointerEvent): void => {
+			cellEl.removeEventListener('pointermove', move);
+			cellEl.removeEventListener('pointerup', end);
+			cellEl.removeEventListener('pointercancel', end);
+			if (!dragging) return;
+			cellEl.removeClass('is-reordering');
+			this.dropIndicatorEl.removeClass('is-visible');
+			// `pointercancel` means the gesture was taken over (a scroll, a
+			// system gesture), which is a cancellation and not a drop.
+			if (endEvent.type === 'pointercancel') return;
+			const boundary = this.boundaryForClientX(endEvent.clientX);
+			// Either edge of the column being dragged puts it back exactly
+			// where it started, so neither is worth a config write.
+			if (boundary === index || boundary === index + 1) return;
+			this.callbacks.onColumnOrderChange?.(index, boundary);
+		};
+		cellEl.addEventListener('pointermove', move);
+		cellEl.addEventListener('pointerup', end);
+		cellEl.addEventListener('pointercancel', end);
+	}
+
+	/** Nearest drop boundary to a viewport x. `boundaryLeftsPx` is in the
+	 * scroll container's own coordinates, so the pointer has to be translated
+	 * into them through the container's box and `scrollLeft` before the
+	 * comparison means anything. */
+	private boundaryForClientX(clientX: number): number {
+		const rect = this.resultsEl.getBoundingClientRect();
+		const x = clientX - rect.left + this.resultsEl.scrollLeft;
+		let best = 0;
+		let bestDistance = Number.POSITIVE_INFINITY;
+		for (let i = 0; i < this.boundaryLeftsPx.length; i += 1) {
+			const distance = Math.abs(this.boundaryLeftsPx[i] - x);
+			if (distance >= bestDistance) continue;
+			bestDistance = distance;
+			best = i;
+		}
+		return best;
+	}
+
+	private showDropBoundary(boundary: number): void {
+		const left = this.boundaryLeftsPx[boundary];
+		if (left === undefined) return;
+		this.dropIndicatorEl.style.left = `${left}px`;
+	}
+
 	/** `index` 0 is the title; the caller resolves its own storage key for
 	 * that case (the title property), since the renderer has no notion of
 	 * `titleProperty`. Every other index maps to `model.columns[index - 1]`. */
@@ -1183,10 +1595,10 @@ export class SearchRenderer {
 	private renderFooter(): void {
 		this.footerEl.empty();
 		const hints: [string, string][] = [
-			['↑ ↓', 'navigate'],
-			['↵', 'open'],
-			['⇧ ↵', 'new pane'],
-			['alt ↵', 'create'],
+			['â†‘ â†“', 'navigate'],
+			['â†µ', 'open'],
+			['â‡§ â†µ', 'new pane'],
+			['alt â†µ', 'create'],
 			['alt E', 'actions'],
 			['alt C', 'copy link'],
 			['alt R', 'reveal'],
@@ -1198,3 +1610,4 @@ export class SearchRenderer {
 		}
 	}
 }
+

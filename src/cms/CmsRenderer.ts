@@ -14,9 +14,9 @@ import { reportPerformance } from '../performance/metrics';
  * it renders, not to hug whatever text happens to be in the selection this
  * time, so every property column starts at one fixed default and the user
  * drags it from there, exactly the way a content column in Search already
- * does. There is also no progressive render queue: a page is capped by
- * `pageSize` the same way Search's is, so the row count actually on screen
- * at once is already bounded by the time this ever has to draw it.
+ * does. Pagination is an explicit option rather than a large-result fallback;
+ * making large unpaginated CMS results cheap is therefore a renderer concern,
+ * not permission to change the user's navigation model.
  */
 
 export interface CmsRow {
@@ -29,10 +29,6 @@ export interface CmsRow {
 	title: string;
 	icons: string[];
 	selected: boolean;
-	/** Resolved by `CmsView.appearance()`'s colour pipeline, same vocabulary
-	 * as a Kanban card or Collection card. `undefined` means no colour, the
-	 * plain row. */
-	color?: string;
 }
 
 export interface CmsGroup {
@@ -55,7 +51,6 @@ export interface CmsModel {
 	density: 'comfortable' | 'compact';
 	/** 0 means off: every row in every group renders on one page. */
 	pageSize: number;
-	autoPaginated: boolean;
 	emptyNotice: string;
 	/** How many of the selection are painted somewhere on the current page,
 	 * used to drive the header checkbox's indeterminate state; the actual
@@ -141,6 +136,7 @@ export interface CmsCallbacks {
 	 * for the same reason `onToggleRow` carries it. */
 	onToggleAllOnPage(checked: boolean, visiblePaths: readonly string[]): void;
 	onOpenProperties(): void;
+	onOpenActions?(): void;
 	onClearSelection(): void;
 	onSelectAllMatching(): void;
 	/** Always reachable, selection or not: history is about what was already
@@ -165,7 +161,6 @@ const EMPTY_MODEL: CmsModel = {
 	titleColumnWidth: null,
 	density: 'comfortable',
 	pageSize: 0,
-	autoPaginated: false,
 	emptyNotice: '',
 	selectedOnPage: 0,
 	totalOnPage: 0,
@@ -232,6 +227,8 @@ export class CmsRenderer {
 			attr: { type: 'button' },
 		});
 		this.footerPropertiesBtn.addEventListener('click', () => this.callbacks.onOpenProperties());
+		const workbench = actionsEl.createEl('button', { cls: 'views-cms-footer-btn', text: 'Actions / export / files', attr: { type: 'button' } });
+		workbench.addEventListener('click', () => this.callbacks.onOpenActions?.());
 		this.footerSelectAllBtn = actionsEl.createEl('button', {
 			cls: 'views-cms-footer-btn',
 			text: this.model.footer.selectAllLabel,
@@ -368,10 +365,6 @@ export class CmsRenderer {
 		rowEl.dataset.key = row.key;
 		rowEl.dataset.path = row.path;
 		rowEl.toggleClass('is-selected', row.selected);
-		if (row.color) {
-			rowEl.addClass('has-value-color');
-			rowEl.style.setProperty('--views-property-color', row.color);
-		}
 
 		const checkboxCell = rowEl.createDiv({ cls: 'views-cms-checkbox-cell' });
 		const checkboxEl = checkboxCell.createEl('input', {
@@ -400,9 +393,6 @@ export class CmsRenderer {
 		const pageCount = Math.max(1, Math.ceil(total / pageSize));
 		const infoEl = this.paginationEl.createDiv({ cls: 'views-cms-page-info' });
 		infoEl.createSpan({ text: `${start + 1} to ${start + shown} of ${total}` });
-		if (this.model.autoPaginated) {
-			infoEl.createSpan({ cls: 'views-cms-page-auto', text: 'Paginated automatically' });
-		}
 		const navEl = this.paginationEl.createDiv({ cls: 'views-cms-page-nav' });
 		const atStart = this.page <= 0;
 		const atEnd = start + shown >= total;

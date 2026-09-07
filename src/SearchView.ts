@@ -22,9 +22,11 @@ import {
 	SearchRenderer,
 	type ColumnWidthChange,
 	type SearchColumn,
+	type SearchEntryRecord,
 	type SearchGroup,
 	type SearchModel,
 	type SearchRow,
+	type SearchRowPresentation,
 } from './search/SearchRenderer';
 import {
 	ContentIndex,
@@ -49,16 +51,10 @@ import type ViewsPlugin from './main';
 // .base file that already uses this view, and changing it would orphan them.
 export const SearchViewType = 'views-search';
 
-/** Above this many rows, pagination turns itself on unless the user has
- * explicitly set it either way. See `buildModel`. */
-const LARGE_RESULT_THRESHOLD = 200;
-
 /** Safety net only, not the laziness mechanism: content sections are resolved
- * for whatever `SearchRenderer` reports as visible after a render, which is
- * already bounded to one page (`pageSize` tops out at 500, see
- * `getViewOptions`). This just stops something pathological (a config that
- * somehow reports far more rows as visible than any page size allows) from
- * turning one resolve pass into an unbounded `Promise.all`. */
+ * for whatever `SearchRenderer` reports as visible after a render. This stops
+ * an unpaginated large result set from turning one resolve pass into an
+ * unbounded `Promise.all`; pagination remains an explicit user choice. */
 const CONTENT_RESOLVE_SAFETY_CAP = 2000;
 
 /**
@@ -75,8 +71,11 @@ interface AppWithInternalPlugins {
 
 interface SearchTextCacheEntry {
 	mtime: number;
+	signature: string;
 	text: string;
 }
+
+interface SearchPresentationCacheEntry extends SearchRowPresentation { mtime: number; signature: string }
 
 /** A rendered column is either a real Bases property or a content column
  * derived from a `contentColumns` entry. Content columns always render after
@@ -108,18 +107,21 @@ export class SearchView extends BasesView {
 	/** Rebuilt per render, so two values of a property never share a color. */
 	private colors: ColorAssigner | null = null;
 	private context: SearchRenderContext | null = null;
-	/** Values already resolved while building a row's search text, keyed by
-	 * path, reused by `renderProperties` instead of calling `entry.getValue`
-	 * again for the same property in the same render. Cleared and rebuilt on
-	 * every `buildModel`; a cache miss (a row whose search text came from the
-	 * per-file cache below) simply falls back to `entry.getValue`. */
-	private valuesByPath = new Map<string, Map<BasesPropertyId, Value | null>>();
+	/** Stable file records survive Bases model refreshes and are shared by all
+	 * grouped row placements for that file. */
+	private readonly entryRecords = new Map<string, SearchEntryRecord>();
 	/** Per-file, survives across renders. A row's search text only depends on
 	 * the file's content and the current title/search-scope/property-order
 	 * configuration, so an unrelated vault edit no longer costs every other
 	 * row a rebuild, just the one file that actually changed. */
 	private readonly searchTextCache = new Map<string, SearchTextCacheEntry>();
+	private readonly presentationCache = new Map<string, SearchPresentationCacheEntry>();
 	private searchTextSignature = '';
+	private indexGeneration = 0;
+	private indexTimer: number | null = null;
+	private projectionTitleProp: BasesPropertyId | null = null;
+	private projectionSubtitle = 'folder';
+	private projectionAppearance: CollectionAppearanceConfig | null = null;
 	private readonly scheduler = new RenderScheduler(() => this.flushDataUpdate());
 	/** Body-content facts, lazy and bounded: built only for the files a render
 	 * is about to show, never swept across the vault. */
@@ -138,12 +140,6 @@ export class SearchView extends BasesView {
 	 * carried on the model, since a row's cell can go from empty to filled
 	 * without anything else about the model changing. */
 	private readonly contentValues = new Map<string, Map<string, { display: string; full: string }>>();
-	/** The model from the most recent `flushDataUpdate`, kept so
-	 * `handleVisibleRowsChange` can repaint it once a resolve lands without
-	 * rebuilding it: nothing about the model itself changes when a content
-	 * cell goes from empty to filled, only what `renderProperties` reads live
-	 * off `contentValues` when the renderer redraws. */
-	private currentModel: SearchModel | null = null;
 	/** Set once the title column's width has been read from `columnSize`, or
 	 * migrated there from the legacy `titleColumnWidth` key. See
 	 * `resolveTitleColumnWidth` for why a reset needs this. */
@@ -162,18 +158,33 @@ export class SearchView extends BasesView {
 			copyLink: (path) => void this.copyLink(path),
 			reveal: (path) => this.reveal(path),
 			menu: (path, anchor) => this.openMenu(path, anchor),
-			renderProperties: (containerEl, path) => this.renderProperties(containerEl, path),
+			present: (path) => this.presentRow(path),
+			renderPropertyCell: (cellEl, path, columnIndex) => this.renderPropertyCell(cellEl, path, columnIndex),
 			renderIcon: (containerEl, icons) => renderCollectionIcon(containerEl, icons, this.app),
 			onVisibleRowsChange: (paths) => this.handleVisibleRowsChange(paths),
 			onColumnWidthChange: (change) => this.persistColumnWidth(change),
+			onColumnOrderChange: (fromIndex, toBoundary) => this.persistColumnOrder(fromIndex, toBoundary),
 		});
 		this.register(this.plugin.onPropertyColorSettingsChanged(() => this.onDataUpdated()));
 		this.contentIndex = new ContentIndex(this.app);
-		this.registerEvent(this.app.metadataCache.on('changed', (file) => this.contentIndex.invalidate(file.path)));
+		this.registerEvent(this.app.metadataCache.on('changed', (file) => {
+			this.contentIndex.invalidate(file.path);
+			this.searchTextCache.delete(file.path);
+			this.presentationCache.delete(file.path);
+			this.contentValues.delete(file.path);
+			const record = this.entryRecords.get(file.path);
+			if (record) {
+				record.mtime = file.stat.mtime;
+				record.searchText = record.identityText;
+			}
+			this.renderer.refreshRows([file.path]);
+		}));
 	}
 
 	onunload(): void {
 		this.scheduler.cancel();
+		this.indexGeneration += 1;
+		if (this.indexTimer !== null) window.clearTimeout(this.indexTimer);
 		this.renderer.destroy();
 	}
 
@@ -336,7 +347,6 @@ export class SearchView extends BasesView {
 		// but a resolve left over from a *previous* data update is not.
 		this.contentGeneration += 1;
 		const model = this.buildModel(columns);
-		this.currentModel = model;
 		reportPerformance('search model', modelStartedAt, { rows: model.groups.reduce((sum, g) => sum + g.rows.length, 0), properties: columns.length });
 		// Renders with whatever content values are already cached (possibly
 		// none), and `SearchRenderer` reports back exactly which paths ended up
@@ -346,6 +356,7 @@ export class SearchView extends BasesView {
 		// only the renderer knows what is on the current page once its own
 		// query filter and pagination have run.
 		this.renderer.update(model);
+		this.scheduleSearchIndex(columns);
 	}
 
 	/**
@@ -385,7 +396,7 @@ export class SearchView extends BasesView {
 			// race it.
 			if (generation !== this.contentGeneration) return;
 			this.applyContentValues(facts, contentColumns);
-			if (this.currentModel) this.renderer.update(this.currentModel);
+			this.renderer.refreshRows([...facts.keys()]);
 		});
 	}
 
@@ -415,46 +426,56 @@ export class SearchView extends BasesView {
 
 	private buildModel(columns: DisplayColumn[]): SearchModel {
 		this.entriesByPath.clear();
-		this.valuesByPath = new Map();
 		const titleProp = this.config.getAsPropertyId('titleProperty');
 		const subtitle = this.stringConfig('subtitle', 'folder');
 		const searchProperties = this.stringConfig('searchScope', 'all') !== 'title';
-		const properties = columns
-			.filter((column): column is Extract<DisplayColumn, { kind: 'property' }> => column.kind === 'property')
-			.map((column) => column.property);
-
 		// Read once for the whole model: every row asks the same resolver the
 		// same configuration question.
 		const appearance = readAppearanceConfig(this.config);
+		this.projectionTitleProp = titleProp;
+		this.projectionSubtitle = subtitle;
+		this.projectionAppearance = appearance;
 
 		const signature = JSON.stringify([this.config.getOrder(), titleProp, searchProperties]);
-		if (signature !== this.searchTextSignature) {
-			this.searchTextCache.clear();
-			this.searchTextSignature = signature;
-		}
+		this.searchTextSignature = signature;
 
 		const groups: SearchGroup[] = [];
+		const seenPaths = new Set<string>();
 		for (const group of this.data?.groupedData ?? []) {
 			const rows: SearchRow[] = [];
 			let rowIndex = 0;
 			for (const entry of group.entries) {
 				this.entriesByPath.set(entry.file.path, entry);
-				const row = this.buildRow(entry, titleProp, subtitle, searchProperties, properties, appearance);
+				const path = entry.file.path;
+				seenPaths.add(path);
+				const cached = this.searchTextCache.get(path);
+				const identity = `${entry.file.basename} ${entry.file.name} ${path}`.toLowerCase();
+				let record = this.entryRecords.get(path);
+				if (!record) {
+					record = { path, mtime: entry.file.stat.mtime, identityText: identity, searchText: identity };
+					this.entryRecords.set(path, record);
+				}
+				record.mtime = entry.file.stat.mtime;
+				record.identityText = identity;
+				record.searchText = cached && cached.mtime === entry.file.stat.mtime && cached.signature === signature
+					? cached.text
+					: identity;
+				const row: SearchRow = {
+					path,
+					key: '',
+					record,
+				};
 				row.key = `${groups.length}:${rowIndex}:${row.path}`;
 				rows.push(row);
 				rowIndex += 1;
 			}
 			if (rows.length) groups.push({ key: group.key?.toString() ?? '', rows });
 		}
+		for (const path of this.entryRecords.keys()) if (!seenPaths.has(path)) this.entryRecords.delete(path);
 
-		const rowCount = groups.reduce((sum, group) => sum + group.rows.length, 0);
-		const paginateOption = this.config.get('paginate');
-		// Bases does not auto-apply declared view-option defaults in this plugin's
-		// experience, so `undefined` reliably means "the user never touched this",
-		// which is the only signal safe to override. Only `false` is treated as an
-		// explicit opt-out.
-		const auto = paginateOption === undefined && rowCount > LARGE_RESULT_THRESHOLD;
-		const paginate = paginateOption === true || auto;
+		// Native Bases views do not silently change navigation semantics at a row
+		// threshold. Pagination is available, but only an explicit toggle enables it.
+		const paginate = this.config.get('paginate') === true;
 		const density = this.stringConfig('density', 'comfortable') === 'compact' ? 'compact' : 'comfortable';
 		const showProperties = this.config.get('showProperties') !== false;
 		// Column widths are deliberately not part of this: dragging one column
@@ -480,11 +501,13 @@ export class SearchView extends BasesView {
 			placeholder: 'Search',
 			emptyNotice: 'This base returned no notes.',
 			pageSize: paginate ? this.numberOption('pageSize', 50, 1, 500) : 0,
-			autoPaginated: auto,
 			columnSignature,
 			hasContentColumns: columns.some((column) => column.kind === 'content' && column.selector.kind !== 'invalid'),
 			titleColumnWidth: this.resolveTitleColumnWidth(titleProp ?? ('file.name' as BasesPropertyId)),
 			contentLines: this.numberOption('contentLines', 3, 1, 8),
+			// Continuous Search is always bounded at large result counts. This is a
+			// rendering implementation detail, not a navigation mode or user gate.
+			windowed: true,
 		};
 	}
 
@@ -568,58 +591,76 @@ export class SearchView extends BasesView {
 		this.config.set('titleWidthMigrated', true);
 	}
 
-	private buildRow(
-		entry: BasesEntry,
-		titleProp: BasesPropertyId | null,
-		subtitle: string,
-		searchProperties: boolean,
-		properties: BasesPropertyId[],
-		appearance: CollectionAppearanceConfig,
-	): SearchRow {
-		const title = (titleProp ? entry.getValue(titleProp)?.toString().trim() : '')
-			|| entry.file.basename;
+	private presentRow(path: string): SearchRowPresentation {
+		const entry = this.entriesByPath.get(path);
+		if (!entry) return { title: path, subtitle: '', icons: [] };
+		const signature = JSON.stringify([this.projectionTitleProp, this.projectionSubtitle, this.config.get('iconProperty')]);
+		const cached = this.presentationCache.get(path);
+		if (cached && cached.mtime === entry.file.stat.mtime && cached.signature === signature) return cached;
+		const title = (this.projectionTitleProp ? this.safeValue(entry, this.projectionTitleProp)?.toString().trim() : '') || entry.file.basename;
 		const folder = entry.file.parent?.path ?? '';
-		const path = entry.file.path;
-		const mtime = entry.file.stat.mtime;
-		const cached = this.searchTextCache.get(path);
+		const presentation: SearchPresentationCacheEntry = {
+			mtime: entry.file.stat.mtime,
+			signature,
+			title,
+			subtitle: this.projectionSubtitle === 'none' ? '' : this.projectionSubtitle === 'path' ? path : folder,
+			icons: this.projectionAppearance ? resolveEntryIcons(this.app, entry, this.projectionAppearance) : [],
+		};
+		this.presentationCache.set(path, presentation);
+		return presentation;
+	}
 
-		let searchText: string;
-		if (cached && cached.mtime === mtime) {
-			// The file has not changed since this was last computed, so neither has
-			// anything the search text or the display values are derived from.
-			searchText = cached.text;
-		} else {
-			// Identity fields are not a display concern, so they are matched
-			// unconditionally: file name and path stay searchable even when Title
-			// points at a different property or file.name is off the property list.
-			const terms = [...new Set([title, entry.file.basename, entry.file.name, entry.file.path])];
-			// Matched against what the row actually shows, plus the identity fields
-			// above, so a search answers what is on screen and what the file is.
-			if (searchProperties) {
-				const values = new Map<BasesPropertyId, Value | null>();
-				for (const property of properties) {
-					const value = entry.getValue(property);
-					values.set(property, value);
-					const text = value?.toString();
+	private safeValue(entry: BasesEntry, property: BasesPropertyId): Value | null {
+		try {
+			return entry.getValue(property);
+		} catch {
+			return null;
+		}
+	}
+
+	private scheduleSearchIndex(columns: DisplayColumn[]): void {
+		this.indexGeneration += 1;
+		const generation = this.indexGeneration;
+		if (this.indexTimer !== null) window.clearTimeout(this.indexTimer);
+		const properties = columns.filter((column): column is Extract<DisplayColumn, { kind: 'property' }> => column.kind === 'property').map((column) => column.property);
+		const includeProperties = this.stringConfig('searchScope', 'all') !== 'title';
+		const entries = [...this.entriesByPath.values()];
+		const indexStartedAt = performance.now();
+		let cursor = 0;
+		let changed = 0;
+		const step = (): void => {
+			if (generation !== this.indexGeneration) return;
+			const startedAt = performance.now();
+			let count = 0;
+			while (cursor < entries.length && count < 40 && (count === 0 || performance.now() - startedAt < 6)) {
+				const entry = entries[cursor++];
+				count += 1;
+				const path = entry.file.path;
+				const cached = this.searchTextCache.get(path);
+				if (cached && cached.mtime === entry.file.stat.mtime && cached.signature === this.searchTextSignature) continue;
+				// Index text is not display projection: never resolve icons, subtitle,
+				// or cell DOM for an unmounted file. Only the configured searchable
+				// scalar values are read in this time-sliced background pass.
+				const title = (this.projectionTitleProp ? this.safeValue(entry, this.projectionTitleProp)?.toString().trim() : '') || entry.file.basename;
+				const terms = [title, entry.file.basename, entry.file.name, path];
+				if (includeProperties) for (const property of properties) {
+					const text = this.safeValue(entry, property)?.toString();
 					if (text) terms.push(text);
 				}
-				// Kept for `renderProperties` to reuse in this same render, so the
-				// most expensive primitive in the view (`entry.getValue`, which
-				// evaluates a formula property) is not paid twice per row.
-				this.valuesByPath.set(path, values);
+				const text = terms.join(' ').toLowerCase();
+				this.searchTextCache.set(path, { mtime: entry.file.stat.mtime, signature: this.searchTextSignature, text });
+				const record = this.entryRecords.get(path);
+				if (record) record.searchText = text;
+				changed += 1;
 			}
-			searchText = terms.join(' ').toLowerCase();
-			this.searchTextCache.set(path, { mtime, text: searchText });
-		}
-
-		return {
-			path,
-			key: '', // assigned by the caller once the row's position in the model is known
-			title,
-			subtitle: subtitle === 'none' ? '' : subtitle === 'path' ? entry.file.path : folder === '' ? '' : folder,
-			searchText,
-			icons: resolveEntryIcons(this.app, entry, appearance),
+			if (cursor < entries.length) this.indexTimer = window.setTimeout(step, 0);
+			else {
+				this.indexTimer = null;
+				if (changed) this.renderer.refreshFilterAfterIndex();
+				reportPerformance('search index', indexStartedAt, { rows: entries.length, properties: properties.length, changed });
+			}
 		};
+		this.indexTimer = window.setTimeout(step, 0);
 	}
 
 	/**
@@ -650,15 +691,16 @@ export class SearchView extends BasesView {
 	 * caller can mark the row directly instead of leaning on a `:has()`
 	 * selector.
 	 */
-	private renderProperties(rowEl: HTMLElement, path: string): boolean {
+	private renderPropertyCell(valueEl: HTMLElement, path: string, columnIndex: number): boolean {
 		const entry = this.entriesByPath.get(path);
 		if (!entry || !this.context) return false;
-		const cached = this.valuesByPath.get(path);
-		let hasList = false;
-		this.context.columns.forEach((column) => {
-			if (column.kind === 'content') {
-				const valueEl = rowEl.createDiv({ cls: 'views-ray-prop is-content' });
-				this.renderContentCell(valueEl, path, column);
+		const column = this.context.columns[columnIndex];
+		if (!column) return false;
+		valueEl.empty();
+		valueEl.className = column.kind === 'content' ? 'views-ray-prop is-content is-top-aligned' : 'views-ray-prop';
+		valueEl.style.gridColumn = String(columnIndex + 2);
+		if (column.kind === 'content') {
+			this.renderContentCell(valueEl, path, column);
 				// A content cell always gets the row's top-alignment treatment,
 				// not just a row whose content happens to be long right now: the
 				// row's height is set by the tallest cell in it, and reserving
@@ -666,30 +708,28 @@ export class SearchView extends BasesView {
 				// every row shifting down the instant the async content resolve
 				// lands. Reuses `has-list`'s own top-align CSS rather than adding
 				// a second mechanism for the same effect.
-				hasList = true;
-				return;
-			}
-			const valueEl = rowEl.createDiv({ cls: 'views-ray-prop' });
-			const property = column.property;
-			const value = cached ? cached.get(property) : entry.getValue(property);
-			if (value === null || value === undefined) return;
+			return true;
+		}
+		const property = column.property;
+		const value = this.safeValue(entry, property);
+		if (value === null || value === undefined) return false;
 			const isBoolean = value instanceof BooleanValue;
 			// An unset boolean is still a real checkbox to click, not a value to
 			// skip the way a blank text or date property is.
-			if (!isBoolean && !value.toString().trim()) return;
-			if (value instanceof ListValue) hasList = true;
-			const colorsEnabled = this.context?.colorEnabled.get(property) ?? false;
+		if (!isBoolean && !value.toString().trim()) return false;
+		const hasList = value instanceof ListValue;
+		valueEl.toggleClass('is-top-aligned', hasList);
+		const colorsEnabled = this.context.colorEnabled.get(property) ?? false;
 			renderPropertyValue(valueEl, value, {
 				app: this.app,
 				property,
-				displayName: this.context?.displayNames.get(property),
-				valueColorPalette: this.context?.palette && colorsEnabled ? this.context.palette : undefined,
+				displayName: this.context.displayNames.get(property),
+				valueColorPalette: this.context.palette && colorsEnabled ? this.context.palette : undefined,
 				valueColors: colorsEnabled ? this.colors ?? undefined : undefined,
 				valueColorOverrides: colorsEnabled ? this.plugin.settings.propertyValueColorOverrides : undefined,
 				onBooleanChange: property.startsWith('note.')
 					? (checked) => writeBooleanProperty(this.app, entry, property, checked)
 					: undefined,
-			});
 		});
 		return hasList;
 	}
@@ -806,6 +846,63 @@ export class SearchView extends BasesView {
 		}
 		const key = change.kind === 'property' ? 'columnSize' : 'contentColumnSize';
 		this.setStoredWidth(key, change.id, change.width);
+	}
+
+	/**
+	 * Writes a dragged column order back to the Base's own `order` key (for property
+	 * columns) or `contentColumns` (for content columns).
+	 * `toBoundary` is a boundary index in `0..columns.length`.
+	 */
+	private persistColumnOrder(fromIndex: number, toBoundary: number): void {
+		const columns = this.displayColumns();
+		const source = columns[fromIndex];
+		if (!source) return;
+
+		if (source.kind === 'property') {
+			const propColumns = columns.filter((c): c is Extract<DisplayColumn, { kind: 'property' }> => c.kind === 'property');
+			const propFromIndex = propColumns.findIndex((c) => c.property === source.property);
+			const propBoundary = this.mapBoundaryToPropertySpace(columns, toBoundary);
+			if (propBoundary === null || propFromIndex === -1) return;
+
+			const propNames = propColumns.map((c) => c.property);
+			const [moved] = propNames.splice(propFromIndex, 1);
+			if (!moved) return;
+			propNames.splice(propBoundary > propFromIndex ? propBoundary - 1 : propBoundary, 0, moved);
+
+			const displayed = new Set(propColumns.map((c) => c.property));
+			let cursor = 0;
+			const next = this.config.getOrder().map((property) => {
+				if (!displayed.has(property)) return property;
+				const replacement = propNames[cursor];
+				cursor += 1;
+				return replacement ?? property;
+			});
+			this.config.set('order', next);
+		} else {
+			const contentCols = this.stringListConfig('contentColumns');
+			const contentFromIndex = contentCols.indexOf(source.raw);
+			const contentBoundary = this.mapBoundaryToContentSpace(columns, toBoundary);
+			if (contentBoundary === null || contentFromIndex === -1) return;
+
+			const moved = [...contentCols];
+			const [col] = moved.splice(contentFromIndex, 1);
+			if (!col) return;
+			moved.splice(contentBoundary > contentFromIndex ? contentBoundary - 1 : contentBoundary, 0, col);
+			this.config.set('contentColumns', moved);
+		}
+		this.onDataUpdated();
+	}
+
+	private mapBoundaryToPropertySpace(columns: DisplayColumn[], boundary: number): number | null {
+		const propCount = columns.filter((c) => c.kind === 'property').length;
+		if (boundary <= propCount) return boundary;
+		return null;
+	}
+
+	private mapBoundaryToContentSpace(columns: DisplayColumn[], boundary: number): number | null {
+		const propCount = columns.filter((c) => c.kind === 'property').length;
+		if (boundary >= propCount) return boundary - propCount;
+		return null;
 	}
 
 	/** Merges into whichever width map is named, never overwrites it whole:
