@@ -1,0 +1,18 @@
+filters:
+  and:
+    - 'file.inFolder("_Views semantic verification")'
+    - 'file.ext == "md"'
+views:
+  - type: table
+    name: Identities
+    order:
+      - file.folder
+      - file.tags
+      - file.mtime
+      - file.name
+  - type: table
+    name: Properties
+    order:
+      - note.views_test_status
+      - note.views_test_project
+      - file.name

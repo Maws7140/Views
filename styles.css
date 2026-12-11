@@ -4559,6 +4559,31 @@ body.is-phone .views-canvas-tool .svg-icon {
 	.views-icon-picker-choice:hover { background: var(--background-modifier-hover); }
 }
 
+/* Semantic identities are compact decorations, not a second value renderer. */
+.views-semantic-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	inline-size: 16px;
+	block-size: 18px;
+	margin-inline-end: 5px;
+	vertical-align: middle;
+	font-size: 15px;
+	line-height: 1;
+	color: var(--text-muted);
+	pointer-events: none;
+}
+.views-semantic-icon svg { inline-size: 15px; block-size: 15px; }
+.views-semantic-icon.is-emoji { font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
+.bases-table-header-icon .views-semantic-icon { margin-inline-end: 0; }
+.views-semantic-icon[data-folder] { pointer-events: auto; cursor: pointer; border-radius: var(--radius-s); }
+.views-semantic-icon[data-folder]:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+.views-semantic-icon[data-folder]:active { background: var(--background-modifier-active-hover); }
+@media (hover: hover) and (pointer: fine) {
+	.views-semantic-icon[data-folder]:hover { background: var(--background-modifier-hover); }
+}
+
 /* Icon images and icon backdrops. The backdrop is painted on the icon's own
    box only, never on the card, row or bar that holds it. The glyph shrinks a
    little inside it so the color reads as a tile rather than a halo; images
