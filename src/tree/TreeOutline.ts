@@ -1,6 +1,8 @@
 import { App, setIcon } from 'obsidian';
+import { renderCollectionIcon } from '../collection/appearance';
 import { isExpanded } from './treeLayout';
 import { filterTree, type TreeModel, type TreeNode } from './treeModel';
+import { markIconPickable } from '../ui/iconPickTarget';
 
 /**
  * The indented outline: one row per node, guide lines down the indent,
@@ -200,7 +202,8 @@ export class TreeOutline {
 		const icons = this.options.iconsOf?.(node) ?? [];
 		if (icons.length > 0) {
 			const iconEl = row.createDiv({ cls: 'views-tree-icon' });
-			setIcon(iconEl, icons[0]);
+			if (node.path !== undefined) markIconPickable(iconEl, node.path);
+			renderCollectionIcon(iconEl, icons, this.app);
 		}
 
 		const label = row.createDiv({ cls: 'views-tree-label', text: node.label });

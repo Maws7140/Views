@@ -14,6 +14,7 @@ import {
 	normalizeDraggedInsertionIndex,
 	reconcileKeyedWindow,
 } from './windowing';
+import { markIconPickable } from '../ui/iconPickTarget';
 
 export interface KanbanCardProperty {
 	property: string;
@@ -680,7 +681,9 @@ export class KanbanRenderer {
 		}
 		const headingEl = cardEl.createDiv({ cls: 'views-kanban-card-heading' });
 		if (card.icons.length) {
-			renderCollectionIcon(headingEl.createSpan({ cls: 'views-kanban-card-icon' }), card.icons, this.app);
+			const iconEl = headingEl.createSpan({ cls: 'views-kanban-card-icon' });
+			markIconPickable(iconEl, card.id);
+			renderCollectionIcon(iconEl, card.icons, this.app);
 		}
 		headingEl.createDiv({ cls: 'views-kanban-card-title', text: card.title });
 

@@ -23,6 +23,8 @@ export interface EntryInteractionOptions {
 	resolve: (event: Event) => EntryTarget | null;
 	/** Called when the view should ignore an interaction, such as mid-drag. */
 	isSuppressed?: () => boolean;
+	/** Adds view-specific items after the shared file menu is built. */
+	onFileMenu?: (file: TFile, event: MouseEvent) => void;
 }
 
 export class EntryInteractions {
@@ -128,6 +130,7 @@ export class EntryInteractions {
 
 	private showFileMenu(file: TFile, event: MouseEvent): void {
 		showFileMenu(this.app, file, event);
+		this.options.onFileMenu?.(file, event);
 	}
 }
 

@@ -30,7 +30,9 @@ import {
 import { ColorAssigner, ColorPackId, resolveColorPalette } from './table-colors/palettes';
 import { isPropertyColorEnabled, overrideColorsForProperty } from './settings/settings';
 import { renderPropertyValue } from './ui/PropertyValueRenderer';
+import { markIconPickable, stampIconPickProperties } from './ui/iconPickTarget';
 import { isInteractiveTarget, showFileMenu } from './ui/EntryInteractions';
+import { addCardColorMenuItem } from './ui/cardColorMenu';
 import { writeBooleanProperty } from './ui/writeBooleanProperty';
 import { CollectionScrollbar, ScrollbarOrientation } from './collection/CollectionScrollbar';
 import { reportPerformance } from './performance/metrics';
@@ -48,6 +50,8 @@ type MediaFit = 'smart' | 'contain' | 'cover';
 type CardHeightMode = 'fixed' | 'fit';
 type IconPlacement = 'automatic' | 'preview' | 'title';
 type CardCorners = 'rounded' | 'square';
+/** How a card color shows: a solid preview area, or a light tint of the card. */
+type CardColorFill = 'media' | 'tint';
 
 interface CollectionConfig extends CollectionAppearanceConfig {
 	layout: CollectionLayout;
@@ -65,6 +69,7 @@ interface CollectionConfig extends CollectionAppearanceConfig {
 	iconPlacement: IconPlacement;
 	propertyValueColors: boolean;
 	cardCorners: CardCorners;
+	colorFill: CardColorFill;
 }
 
 const IMAGE_EXTENSIONS = new Set(['avif', 'bmp', 'gif', 'jpeg', 'jpg', 'png', 'svg', 'webp']);
@@ -86,6 +91,7 @@ interface DetailProperty {
 	property: BasesPropertyId;
 	displayName: string;
 }
+
 
 interface CollectionRenderContext {
 	config: CollectionConfig;
@@ -152,6 +158,8 @@ export class CollectionView extends BasesView {
 		this.registerDomEvent(this.containerEl, 'focusin', (event) => this.ensureHoveredCardScrollbar(event));
 		this.register(this.plugin.onPropertyColorSettingsChanged(() => {
 			this.lastRenderSignature = '';
+			// Bases only sets data on the first update; nothing to repaint before it.
+			if (!this.data) return;
 			this.onDataUpdated();
 		}));
 	}
@@ -296,6 +304,16 @@ export class CollectionView extends BasesView {
 						},
 					},
 					{
+						type: 'dropdown',
+						key: 'colorFill',
+						displayName: 'Card color shows as',
+						default: 'media',
+						options: {
+							media: 'Solid preview area',
+							tint: 'Light tint',
+						},
+					},
+					{
 						type: 'property',
 						key: 'colorProperty',
 						displayName: 'Frontmatter color property',
@@ -361,6 +379,7 @@ export class CollectionView extends BasesView {
 	onDataUpdated(): void {
 		const scrollState = this.captureScrollState();
 		const config = this.readConfig();
+		stampIconPickProperties(this.containerEl, config);
 		const signature = this.renderSignature(config);
 		if (signature === this.lastRenderSignature && this.containerEl.childElementCount > 0) {
 			if (this.activeRenderContext) this.activeRenderContext.config = config;
@@ -425,8 +444,10 @@ export class CollectionView extends BasesView {
 				|| (cardCorners === undefined && this.config.get('roundedCorners') === false)
 				? 'square'
 				: 'rounded',
+			colorFill: this.config.get('colorFill') === 'tint' ? 'tint' : 'media',
 			iconProperty: this.config.getAsPropertyId('iconProperty')
 				?? (normalizeFolderIconSource(folderIconSource) === 'notebook-navigator' ? null : 'note.icon'),
+			iconColorProperty: this.config.getAsPropertyId('iconColorProperty') ?? 'note.iconColor',
 			folderIconSource: normalizeFolderIconSource(folderIconSource),
 			folderIconRules: parseFolderIconRules(this.config.get('folderIconRules')),
 			inheritFolderIcons: this.config.get('inheritFolderIcons') !== false,
@@ -525,6 +546,7 @@ export class CollectionView extends BasesView {
 		this.containerEl.toggleClass('media-fit-smart', config.mediaFit === 'smart');
 		this.containerEl.toggleClass('media-fit-contain', config.mediaFit === 'contain');
 		this.containerEl.toggleClass('media-fit-cover', config.mediaFit === 'cover');
+		this.containerEl.toggleClass('color-fill-media', config.colorFill === 'media');
 		this.containerEl.setCssProps({
 			'--views-card-width': `${config.cardWidth}px`,
 			'--views-gap': `${config.gap}px`,
@@ -542,12 +564,12 @@ export class CollectionView extends BasesView {
 	}
 
 	private renderSignature(config: CollectionConfig): string {
-		const styleKeys = new Set(['cardWidth', 'gap', 'cardHeight', 'cardHeightMode', 'mediaShare', 'cardCorners', 'snap', 'aspect', 'cardDirection', 'mediaFit']);
+		const styleKeys = new Set(['cardWidth', 'gap', 'cardHeight', 'cardHeightMode', 'mediaShare', 'cardCorners', 'snap', 'aspect', 'cardDirection', 'mediaFit', 'colorFill']);
 		const structuralConfig = Object.fromEntries(Object.entries(config)
 			.filter(([key]) => !styleKeys.has(key))
 			.map(([key, value]) => [key, value instanceof Map ? Array.from(value.entries()) : value]));
 		const properties = new Set<BasesPropertyId>(this.config.getOrder());
-		for (const property of [config.mediaProperty, config.titleProperty, config.colorProperty, config.automaticColorProperty, config.iconProperty]) {
+		for (const property of [config.mediaProperty, config.titleProperty, config.colorProperty, config.automaticColorProperty, config.iconProperty, config.iconColorProperty]) {
 			if (property) properties.add(property);
 		}
 		const groups = this.getVisibleGroups().map((group) => ({
@@ -809,7 +831,9 @@ export class CollectionView extends BasesView {
 			const mediaEl = cardEl.createDiv({ cls: 'views-card-media' });
 			if (iconInPreview) {
 				mediaEl.addClass('is-icon-preview');
-				renderCollectionIcon(mediaEl.createDiv({ cls: 'views-card-preview-icon' }), icons, this.app);
+				const iconEl = mediaEl.createDiv({ cls: 'views-card-preview-icon' });
+				markIconPickable(iconEl, entry.file.path);
+				renderCollectionIcon(iconEl, icons, this.app);
 			} else {
 				this.renderMedia(mediaEl, entry, mediaResource);
 			}
@@ -817,7 +841,11 @@ export class CollectionView extends BasesView {
 
 		const bodyEl = cardEl.createDiv({ cls: 'views-card-body' });
 		const headingEl = bodyEl.createDiv({ cls: 'views-card-heading' });
-		if (iconBesideTitle) renderCollectionIcon(headingEl.createSpan({ cls: 'views-card-icon' }), icons, this.app);
+		if (iconBesideTitle) {
+			const iconEl = headingEl.createSpan({ cls: 'views-card-icon' });
+			markIconPickable(iconEl, entry.file.path);
+			renderCollectionIcon(iconEl, icons, this.app);
+		}
 		headingEl.createDiv({ cls: 'views-card-title', text: title });
 		this.renderDetails(bodyEl, entry, context);
 		// Fit mode never caps the body, so it never scrolls; only worth the
@@ -1143,5 +1171,7 @@ export class CollectionView extends BasesView {
 
 	private showFileMenu(entry: BasesEntry, event: MouseEvent): void {
 		showFileMenu(this.app, entry.file, event);
+		const config = this.readConfig();
+		addCardColorMenuItem(this.app, event, entry.file, config, resolveColorPalette(config.colorPack, config.customColors), this.config);
 	}
 }

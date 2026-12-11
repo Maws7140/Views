@@ -2,7 +2,7 @@ import { App } from 'obsidian';
 import { CanvasTools } from '../canvas/CanvasTools';
 import { Viewport } from '../canvas/Viewport';
 import type { Point } from '../canvas/viewportMath';
-import { IconRaster, type IconGlyph } from '../graph/iconRaster';
+import { IconRaster, paintIconGlyph } from '../graph/iconRaster';
 import type { TreeOrientation } from '../graph/tidyTree';
 import { computeTreeLayout, type LayoutEdge, type PlacedNode, type TreeLayout } from './treeLayout';
 import type { TreeModel, TreeNode } from './treeModel';
@@ -32,6 +32,9 @@ export interface TreeCanvasOptions {
 	toggled: ReadonlyMap<string, boolean>;
 	colorOf?: (node: TreeNode) => string | null;
 	iconsOf?: (node: TreeNode) => string[];
+	/** A click on a note's icon, rather than the rest of its tile, edits the
+	 * icon and its color instead of opening the note. */
+	onIconClick?: (path: string) => void;
 }
 
 /** Tile geometry, in world units. Uniform rather than measured per label,
@@ -51,6 +54,8 @@ const TILE_PADDING_X = 10;
  * against the drawn chevron, because at a zoomed-out scale the glyph is a few
  * screen pixels and an exact hit box would be unusable. */
 const TWISTY_HIT = 9;
+/** Added around the icon square, so the icon stays hittable when zoomed out. */
+const ICON_HIT_SLOP = 3;
 const DIMMED_ALPHA = 0.25;
 /** The scale a diagram opens at when it is too big to frame whole. */
 const READABLE_SCALE = 0.55;
@@ -70,7 +75,7 @@ interface ThemeColors {
  * the same row, exactly as they are in the outline. */
 export interface TreeHit {
 	placed: PlacedNode;
-	part: 'tile' | 'twisty';
+	part: 'tile' | 'twisty' | 'icon';
 }
 
 export class TreeCanvas {
@@ -287,7 +292,7 @@ export class TreeCanvas {
 				() => this.viewport.requestDraw(),
 			);
 			if (glyph !== null) {
-				drawGlyph(ctx, glyph, textLeft + ICON_SIZE / 2, placed.y, this.theme.text, ICON_SIZE, this.theme.fontFamily);
+				paintIconGlyph(ctx, glyph, textLeft + ICON_SIZE / 2, placed.y, this.theme.text, ICON_SIZE, this.theme.fontFamily);
 			}
 			// The gap is reserved whether or not the glyph resolved this frame,
 			// so a label does not jump sideways when an icon finishes loading.
@@ -381,6 +386,16 @@ export class TreeCanvas {
 				Math.abs(world.x - placed.x) <= TILE_WIDTH / 2
 				&& Math.abs(world.y - placed.y) <= TILE_HEIGHT / 2
 			) {
+				const iconX = placed.x - TILE_WIDTH / 2 + TILE_PADDING_X + ICON_SIZE / 2;
+				if (
+					placed.node.path !== undefined
+					&& this.options.onIconClick
+					&& (this.options.iconsOf?.(placed.node) ?? []).length > 0
+					&& Math.abs(world.x - iconX) <= ICON_SIZE / 2 + ICON_HIT_SLOP
+					&& Math.abs(world.y - placed.y) <= ICON_SIZE / 2 + ICON_HIT_SLOP
+				) {
+					return { placed, part: 'icon' };
+				}
 				return { placed, part: 'tile' };
 			}
 		}
@@ -393,6 +408,10 @@ export class TreeCanvas {
 			return;
 		}
 		const { path } = hit.placed.node;
+		if (hit.part === 'icon' && path !== undefined && !newLeaf) {
+			this.options.onIconClick?.(path);
+			return;
+		}
 		if (path === undefined) {
 			// A container with no note behind it has nothing to open, so a click
 			// on it does the next most useful thing rather than nothing.
@@ -451,28 +470,6 @@ function ellipsize(ctx: CanvasRenderingContext2D, text: string, maxWidth: number
 		else high = mid - 1;
 	}
 	return low === 0 ? '' : `${text.slice(0, low)}…`;
-}
-
-function drawGlyph(
-	ctx: CanvasRenderingContext2D,
-	glyph: IconGlyph,
-	cx: number,
-	cy: number,
-	color: string,
-	size: number,
-	fontFamily: string,
-): void {
-	if (glyph.kind === 'bitmap') {
-		ctx.drawImage(glyph.bitmap, cx - size / 2, cy - size / 2, size, size);
-		return;
-	}
-	ctx.fillStyle = color;
-	// An icon-font glyph is a codepoint that means something only in its own
-	// face, so it names the family; an emoji takes the interface font.
-	ctx.font = `${size * 0.85}px ${glyph.fontFamily ?? fontFamily}`;
-	ctx.textAlign = 'center';
-	ctx.textBaseline = 'middle';
-	ctx.fillText(glyph.text, cx, cy + 1);
 }
 
 function readThemeColors(el: HTMLElement): ThemeColors {

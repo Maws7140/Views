@@ -2,7 +2,7 @@ import { App } from 'obsidian';
 import { CanvasTools } from '../canvas/CanvasTools';
 import { Viewport } from '../canvas/Viewport';
 import type { Point } from '../canvas/viewportMath';
-import { IconRaster, type IconGlyph } from '../graph/iconRaster';
+import { IconRaster, paintIconGlyph } from '../graph/iconRaster';
 import type { TreeOrientation } from '../graph/tidyTree';
 import { stableColor } from '../table-colors/palettes';
 import { branchCurve, taperedRibbon, type BranchAnchor } from './branchPaths';
@@ -41,6 +41,9 @@ export interface MindMapCanvasOptions {
 	colorOf?: (node: TreeNode) => string | null;
 	/** Ordered icon candidates for a node, from the plugin's one resolver. */
 	iconsOf?: (node: TreeNode) => string[];
+	/** A click on a note's icon, rather than the rest of its pill, edits the
+	 * icon and its color instead of opening the note. */
+	onIconClick?: (path: string) => void;
 	/** Where a branch's own colour comes from. The view passes the same palette
 	 * every other surface colours values from. */
 	palette: string[];
@@ -59,6 +62,8 @@ const ROOT_FONT_SIZE = 14;
 const COUNT_FONT_SIZE = 10;
 const ICON_SIZE = 14;
 const ICON_GAP = 6;
+/** Added around the icon square, so the icon stays hittable when zoomed out. */
+const ICON_HIT_SLOP = 3;
 /** World units per generation, before the layout's own nudge and ring
  * clearance. Generous next to the diagram's level gap because a branch here
  * curves rather than turning a corner, and a curve needs room to read as one. */
@@ -111,7 +116,7 @@ interface ThemeColors {
 
 export interface MindMapHit {
 	placed: RadialPlacedNode;
-	part: 'pill' | 'twisty';
+	part: 'pill' | 'twisty' | 'icon';
 }
 
 interface PillSize {
@@ -256,7 +261,7 @@ export class MindMapCanvas {
 	/** Cached, because the layout asks for every node's size and the collide
 	 * pass asks again, and `measureText` is the expensive call in both. */
 	private labelWidth(text: string, fontSize: number): number {
-		const key = `${fontSize} ${text}`;
+		const key = `${fontSize}\x00${text}`;
 		const cached = this.measured.get(key);
 		if (cached !== undefined) return cached;
 		if (this.measureCtx === null) {
@@ -416,7 +421,7 @@ export class MindMapCanvas {
 				() => this.viewport.requestDraw(),
 			);
 			if (glyph !== null) {
-				drawGlyph(ctx, glyph, textLeft + ICON_SIZE / 2, placed.y, this.theme.text, ICON_SIZE, this.theme.fontFamily);
+				paintIconGlyph(ctx, glyph, textLeft + ICON_SIZE / 2, placed.y, this.theme.text, ICON_SIZE, this.theme.fontFamily);
 			}
 			// Reserved whether or not the glyph resolved this frame, so a label
 			// does not jump sideways when an icon finishes loading.
@@ -498,6 +503,16 @@ export class MindMapCanvas {
 				Math.abs(world.x - placed.x) <= size.width / 2
 				&& Math.abs(world.y - placed.y) <= size.height / 2
 			) {
+				const iconX = placed.x - size.width / 2 + PILL_PADDING_X + ICON_SIZE / 2;
+				if (
+					placed.node.path !== undefined
+					&& this.options.onIconClick
+					&& (this.options.iconsOf?.(placed.node) ?? []).length > 0
+					&& Math.abs(world.x - iconX) <= ICON_SIZE / 2 + ICON_HIT_SLOP
+					&& Math.abs(world.y - placed.y) <= ICON_SIZE / 2 + ICON_HIT_SLOP
+				) {
+					return { placed, part: 'icon' };
+				}
 				return { placed, part: 'pill' };
 			}
 		}
@@ -510,6 +525,10 @@ export class MindMapCanvas {
 			return;
 		}
 		const { path } = hit.placed.node;
+		if (hit.part === 'icon' && path !== undefined && !newLeaf) {
+			this.options.onIconClick?.(path);
+			return;
+		}
 		if (path === undefined) {
 			if (hit.placed.node.children.length > 0) this.toggle(hit.placed);
 			return;
@@ -581,26 +600,6 @@ function ellipsize(ctx: CanvasRenderingContext2D, text: string, maxWidth: number
 		else high = mid - 1;
 	}
 	return low === 0 ? '' : `${text.slice(0, low)}…`;
-}
-
-function drawGlyph(
-	ctx: CanvasRenderingContext2D,
-	glyph: IconGlyph,
-	cx: number,
-	cy: number,
-	color: string,
-	size: number,
-	fontFamily: string,
-): void {
-	if (glyph.kind === 'bitmap') {
-		ctx.drawImage(glyph.bitmap, cx - size / 2, cy - size / 2, size, size);
-		return;
-	}
-	ctx.fillStyle = color;
-	ctx.font = `${size * 0.85}px ${glyph.fontFamily ?? fontFamily}`;
-	ctx.textAlign = 'center';
-	ctx.textBaseline = 'middle';
-	ctx.fillText(glyph.text, cx, cy + 1);
 }
 
 function readThemeColors(el: HTMLElement): ThemeColors {

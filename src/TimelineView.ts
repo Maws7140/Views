@@ -19,6 +19,7 @@ import {
 	type CollectionAppearanceConfig,
 } from './collection/appearance';
 import { EntryInteractions, type EntryTarget } from './ui/EntryInteractions';
+import { addCardColorMenuItem } from './ui/cardColorMenu';
 import { extractTimestamp } from './logic/dateValue';
 import { isPropertyColorEnabled, overrideColorsForProperty } from './settings/settings';
 import { ColorAssigner, parseCustomPalette, resolveColorPalette } from './table-colors/palettes';
@@ -26,6 +27,7 @@ import { resolvePropertyValueColor } from './ui/PropertyValueRenderer';
 import type { TimelineConfig, TimelineItem, TimelineItemProperty, TimelineViewportState } from './types';
 import type BasesTimelinePlugin from './main';
 import { CalendarPickerModal } from './ui/CalendarPickerModal';
+import { stampIconPickProperties } from './ui/iconPickTarget';
 
 // The wire value written into every .base file that uses this view. It can
 // never change once a vault has one on disk: 'views-timeline' is the
@@ -76,6 +78,7 @@ export class TimelineView extends BasesView {
         // registers its handlers, so they exist as soon as the view does.
         this.detachInteractions = new EntryInteractions(this.app, {
             resolve: (event) => this.resolveTarget(event),
+            onFileMenu: (file, event) => this.addColorMenuItem(file, event, 'Bar'),
         }).attach(this.containerEl);
         this.unsubscribeColors = this.plugin.onPropertyColorSettingsChanged(() => this.onDataUpdated());
     }
@@ -552,10 +555,16 @@ export class TimelineView extends BasesView {
 		return resolvePropertyValueColor(seed, this.valuePalette(), this.barColors ?? undefined, 'bar', this.colorProp ?? undefined, this.plugin.settings.propertyValueColorOverrides);
 	}
 
+	private addColorMenuItem(file: TFile, event: MouseEvent, noun: string): void {
+		const appearance = this.appearance();
+		addCardColorMenuItem(this.app, event, file, appearance, resolveColorPalette(appearance.colorPack, appearance.customColors), this.config, noun);
+	}
+
 	/** View pack when chosen, otherwise the pack from the Colors settings. */
 	private appearance(): CollectionAppearanceConfig {
 		if (this.appearanceCache) return this.appearanceCache;
 		const appearance = readAppearanceConfig(this.config);
+		stampIconPickProperties(this.containerEl, appearance);
 		if (this.config.get('colorPack') === undefined) {
 			appearance.colorPack = this.plugin.settings.colorPack;
 			appearance.customColors = parseCustomPalette(this.plugin.settings.customPalette);

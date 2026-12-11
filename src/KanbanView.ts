@@ -29,12 +29,14 @@ import {
 } from './collection/appearance';
 import { applyManualOrder, NO_LANE_KEY, partitionGroupsIntoLanes } from './logic/lanes';
 import { EntryInteractions, type EntryTarget } from './ui/EntryInteractions';
+import { addCardColorMenuItem } from './ui/cardColorMenu';
 import { TaskNotesBridge, type TaskNotesChoice } from './integrations/TaskNotesBridge';
 import { isPropertyColorEnabled, overrideColorsForProperty } from './settings/settings';
-import { ColorAssigner, parseCustomPalette } from './table-colors/palettes';
+import { ColorAssigner, parseCustomPalette, resolveColorPalette } from './table-colors/palettes';
 import { resolvePropertyValueColor } from './ui/PropertyValueRenderer';
 import { readRawFrontmatter, writeProperty } from './ui/writeProperty';
 import type ViewsPlugin from './main';
+import { stampIconPickProperties } from './ui/iconPickTarget';
 
 // The wire value written into every .base file that uses this view. It can
 // never change once a vault has one on disk: 'views-kanban' is the
@@ -101,6 +103,7 @@ export class KanbanView extends BasesView {
 		// binds its handlers, so the listeners exist as soon as the view does.
 		this.detachInteractions = new EntryInteractions(this.app, {
 			resolve: (event) => this.resolveTarget(event),
+			onFileMenu: (file, event) => this.addColorMenuItem(file, event, 'Card'),
 			isSuppressed: () => this.renderer.isDragging(),
 		}).attach(this.containerEl);
 		this.unsubscribeColors = this.plugin.onPropertyColorSettingsChanged(() => this.onDataUpdated());
@@ -355,9 +358,15 @@ export class KanbanView extends BasesView {
 	 * plugin's Colors settings, so a board follows the palette the user picked
 	 * rather than silently defaulting to Notion.
 	 */
+	private addColorMenuItem(file: TFile, event: MouseEvent, noun: string): void {
+		const appearance = this.appearance();
+		addCardColorMenuItem(this.app, event, file, appearance, resolveColorPalette(appearance.colorPack, appearance.customColors), this.config, noun);
+	}
+
 	private appearance(): CollectionAppearanceConfig {
 		if (this.appearanceCache) return this.appearanceCache;
 		const appearance = readAppearanceConfig(this.config);
+		stampIconPickProperties(this.containerEl, appearance);
 		if (this.config.get('colorPack') === undefined) {
 			appearance.colorPack = this.plugin.settings.colorPack;
 			appearance.customColors = parseCustomPalette(this.plugin.settings.customPalette);

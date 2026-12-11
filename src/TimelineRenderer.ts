@@ -13,6 +13,7 @@ import type {
   TimelineViewportState,
   TimelineZoomLevel,
 } from './types';
+import { markIconPickable } from './ui/iconPickTarget';
 
 export interface TimelineRendererData {
   items: TimelineItem[];
@@ -921,7 +922,9 @@ export class TimelineRenderer {
       // The icon leads, so a bar reads the way a Collection card does: icon,
       // then the completion tick, then the title.
       if (item.icons?.length) {
-          renderCollectionIcon(contentEl.createSpan({ cls: 'tl-bar-icon' }), item.icons, this.app);
+          const iconEl = contentEl.createSpan({ cls: 'tl-bar-icon' });
+          markIconPickable(iconEl, item.id);
+          renderCollectionIcon(iconEl, item.icons, this.app);
       }
       if (item.done === undefined) return;
       const checkbox = contentEl.createEl('input', {

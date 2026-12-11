@@ -32,6 +32,7 @@ import { ColorAssigner, isCssColor, parseCustomPalette, resolveColorPalette } fr
 import { isPropertyColorEnabled } from './settings/settings';
 import { propertyValueColorSeed, renderPropertyValue } from './ui/PropertyValueRenderer';
 import type ViewsPlugin from './main';
+import { markIconPickable, stampIconPickProperties } from './ui/iconPickTarget';
 
 // The wire value written into every .base file that uses this view. It can
 // never change once a vault has one on disk: 'views-calendar' is the
@@ -305,9 +306,13 @@ export class CalendarView extends BasesView {
 	private renderEntryIcon(containerEl: HTMLElement, path: string): void {
 		const entry = this.entriesByPath.get(path);
 		if (!entry) return;
-		const icons = resolveEntryIcons(this.app, entry, readAppearanceConfig(this.config));
+		const appearance = readAppearanceConfig(this.config);
+		const icons = resolveEntryIcons(this.app, entry, appearance);
 		if (!icons.length) return;
-		renderCollectionIcon(containerEl.createSpan({ cls: 'views-cal-detail-icon' }), icons, this.app);
+		stampIconPickProperties(this.containerEl, appearance);
+		const iconEl = containerEl.createSpan({ cls: 'views-cal-detail-icon' });
+		markIconPickable(iconEl, path);
+		renderCollectionIcon(iconEl, icons, this.app);
 	}
 
 	/** One property cell per configured property, the same list every view reads. */

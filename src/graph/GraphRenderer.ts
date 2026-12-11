@@ -2,7 +2,7 @@ import { App, BasesPropertyId, Keymap, TFile } from 'obsidian';
 import { DOUBLE_CLICK_DELAY_MS, showFileMenu } from '../ui/EntryInteractions';
 import { ColorAssigner } from '../table-colors/palettes';
 import { getPropertyValueColorOverride, overrideColorsForProperty } from '../settings/settings';
-import { IconRaster, type IconGlyph } from './iconRaster';
+import { IconRaster, paintIconGlyph } from './iconRaster';
 import { EMPTY_GRAPH_MODEL, type GraphModel, type GraphNode } from './types';
 import { describeGraphNotice, filterModelForView, filterModelToDepth } from './graphFilters';
 import { computeDepthsFromRoot } from './graphDepth';
@@ -1407,23 +1407,9 @@ export class GraphRenderer {
 
 		const iconSize = ICON_SIZE * scale;
 		const glyph = this.icons.request(node.icons, node.kind, iconSize, colors.glyph, () => this.scheduleRedraw());
-		if (glyph) this.drawGlyph(ctx, glyph, pos.x, pos.y, colors.glyph, iconSize);
+		if (glyph) paintIconGlyph(ctx, glyph, pos.x, pos.y, colors.glyph, iconSize, this.theme.fontFamily);
 
 		ctx.globalAlpha = 1;
-	}
-
-	private drawGlyph(ctx: CanvasRenderingContext2D, glyph: IconGlyph, cx: number, cy: number, color: string, iconSize: number): void {
-		if (glyph.kind === 'bitmap') {
-			ctx.drawImage(glyph.bitmap, cx - iconSize / 2, cy - iconSize / 2, iconSize, iconSize);
-			return;
-		}
-		ctx.fillStyle = color;
-		// An icon-font glyph is a codepoint that only means something in its own
-		// face, so it names the family; an emoji takes the interface font.
-		ctx.font = `${iconSize * 0.85}px ${glyph.fontFamily ?? this.theme.fontFamily}`;
-		ctx.textAlign = 'center';
-		ctx.textBaseline = 'middle';
-		ctx.fillText(glyph.text, cx, cy + 1);
 	}
 
 	/** Resolved once per distinct value per model update, not once per node:
