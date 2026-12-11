@@ -4484,6 +4484,23 @@ body.is-phone .views-canvas-tool .svg-icon {
 .views-tree-canvas .views-canvas:active {
   cursor: grabbing;
 }
+/* Charts: theme-native marks and a keyboard-accessible value table. */
+.views-chart-host { height: 100%; overflow: auto; padding: 20px; color: var(--text-normal); }
+.views-chart-plot { width: 100%; overflow-x: auto; }
+.views-chart-plot svg { display: block; width: 100%; max-height: none; }
+.views-chart-plot svg text { fill: var(--text-muted); font-family: var(--font-interface); font-size: 12px; }
+.views-chart-grid { stroke: var(--background-modifier-border); stroke-width: 1; }
+.views-chart-mark { cursor: pointer; transition: opacity 120ms; }
+.views-chart-mark:hover { opacity: .75; }
+.views-chart-hole { fill: var(--background-primary); pointer-events: none; }
+.views-chart-empty { padding: 32px 12px; color: var(--text-muted); text-align: center; }
+.views-chart-data { width: 100%; border-collapse: collapse; font-size: var(--font-ui-small); }
+.views-chart-data caption { text-align: left; color: var(--text-muted); padding: 12px 0; }
+.views-chart-data th, .views-chart-data td { padding: 8px 12px; border-bottom: 1px solid var(--background-modifier-border); text-align: right; }
+.views-chart-data th:first-child, .views-chart-data td:first-child { text-align: left; }
+.views-chart-data .views-chart-category { background: transparent; box-shadow: none; color: var(--text-normal); border-left: 4px solid var(--chart-color); border-radius: 0; height: auto; white-space: normal; text-align: left; padding: 3px 8px; }
+.views-chart-note { display: block; padding: 8px; }
+@media (max-width: 480px) { .views-chart-host { padding: 10px; } .views-chart-data td, .views-chart-data th { padding: 6px; } }
 /* Native Bases note icons. The existing internal link remains untouched. */
 .bases-view[data-view-type="table"] .views-table-note-icon {
 	display: inline-flex;
