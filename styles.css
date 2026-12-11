@@ -4711,3 +4711,12 @@ button.views-color-list-add { display: inline-flex; align-items: center; gap: 4p
 .views-color-list-ramp { flex: 1 1 80px; min-inline-size: 60px; block-size: 10px; border-radius: 5px; border: 1px solid var(--background-modifier-border); }
 .input-row.views-color-list-enhanced .input-row-content { flex-wrap: wrap; }
 
+/* Plugin settings: palette preview and custom palette chips. */
+.views-palette-preview { display: flex; flex-wrap: wrap; gap: 4px; padding-block: 0 8px; }
+.views-palette-preview-chip { inline-size: 18px; block-size: 18px; border-radius: var(--radius-s); background: var(--views-chip-color); border: 1px solid var(--background-modifier-border); }
+.views-palette-editor { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; align-items: center; }
+button.views-palette-editor-chip {
+	inline-size: 26px; block-size: 26px; min-block-size: 0; padding: 0;
+	border-radius: var(--radius-s); border: 1px solid var(--background-modifier-border); box-shadow: none;
+	background: var(--views-chip-color) !important; cursor: pointer;
+}

@@ -1,8 +1,9 @@
+import { DEFAULT_TABLE_ICONS, normalizeTableIcons, type TableIconSettings } from '../logic/tableIcons';
 import type { ColorPackId } from '../table-colors/palettes';
 import type { TimelineViewportState } from '../types';
 import { deserializeHistoryBatch, serializeHistoryBatch, type SerializedHistoryBatch } from '../logic/cmsHistory';
 
-export const SETTINGS_VERSION = 11;
+export const SETTINGS_VERSION = 14;
 
 /** Remembered viewports are a convenience, not data. Keep the list bounded. */
 const MAX_REMEMBERED_VIEWPORTS = 60;
@@ -21,11 +22,14 @@ export interface ViewsPluginSettings {
 	defaultEndProp: string;
 	defaultDateSource: 'property' | 'lifespan';
 	tableColorsEnabled: boolean;
+	tableIcons: TableIconSettings;
 	colorPack: ColorPackId;
 	customPalette: string;
 	tableColorEnabledProperties: string[];
 	tableColorDisabledBases: string[];
 	horizontalViewTabsEnabled: boolean;
+	/** Per-Base exceptions to `horizontalViewTabsEnabled`, keyed by vault path. */
+	horizontalViewTabsByBase: Record<string, boolean>;
 	/** Experimental rollback flag for the bounded/keyed Kanban renderer. */
 	kanbanWindowingEnabled: boolean;
 	/** View type ids omitted from Bases registration on the next plugin load. */
@@ -50,9 +54,11 @@ export const DEFAULT_SETTINGS: ViewsPluginSettings = {
 	settingsVersion: SETTINGS_VERSION,
 	defaultStartProp: '', defaultEndProp: '', defaultDateSource: 'property',
 	tableColorsEnabled: true, colorPack: 'notion',
+	tableIcons: { ...DEFAULT_TABLE_ICONS, folderRules: [] },
 	customPalette: '#787774, #9f6b53, #d9730d, #cb912f, #448361, #337ea9, #9065b0, #c14c8a, #d44c47',
 	tableColorEnabledProperties: [], tableColorDisabledBases: [],
 	horizontalViewTabsEnabled: true,
+	horizontalViewTabsByBase: {},
 	kanbanWindowingEnabled: false,
 	hiddenViewTypes: [],
 	timelineViewports: {},
@@ -81,6 +87,8 @@ export function migrateSettings(raw: unknown): { settings: ViewsPluginSettings; 
 		changed = true;
 	}
 	const settings = Object.assign({}, DEFAULT_SETTINGS, source, { settingsVersion: SETTINGS_VERSION });
+	settings.tableIcons = normalizeTableIcons(source.tableIcons);
+	if (JSON.stringify(source.tableIcons) !== JSON.stringify(settings.tableIcons)) changed = true;
 	if (!Array.isArray(settings.tableColorEnabledProperties)) {
 		settings.tableColorEnabledProperties = [];
 		changed = true;
@@ -131,6 +139,23 @@ export function migrateSettings(raw: unknown): { settings: ViewsPluginSettings; 
 	if (typeof settings.kanbanWindowingEnabled !== 'boolean') {
 		settings.kanbanWindowingEnabled = false;
 		changed = true;
+	}
+	const tabOverrides = settings.horizontalViewTabsByBase;
+	if (!tabOverrides || typeof tabOverrides !== 'object' || Array.isArray(tabOverrides)) {
+		settings.horizontalViewTabsByBase = {};
+		changed = true;
+	} else {
+		const validated: Record<string, boolean> = {};
+		for (const [path, enabled] of Object.entries(tabOverrides)) {
+			const normalizedPath = normalizeBasePath(path);
+			if (!normalizedPath || typeof enabled !== 'boolean') {
+				changed = true;
+				continue;
+			}
+			validated[normalizedPath] = enabled;
+		}
+		if (JSON.stringify(validated) !== JSON.stringify(tabOverrides)) changed = true;
+		settings.horizontalViewTabsByBase = validated;
 	}
 	const overrides = settings.propertyValueColorOverrides;
 	if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) {
@@ -191,6 +216,47 @@ export function migrateSettings(raw: unknown): { settings: ViewsPluginSettings; 
 		}
 	}
 	return { settings, changed };
+}
+
+function normalizeBasePath(path: string): string {
+	return path.trim().replace(/\\/g, '/').replace(/^\/+/, '');
+}
+
+/** Resolve the global default plus any explicit choice made in one Base. */
+export function horizontalViewTabsEnabledForBase(settings: ViewsPluginSettings, path: string): boolean {
+	const normalizedPath = normalizeBasePath(path);
+	return settings.horizontalViewTabsByBase[normalizedPath] ?? settings.horizontalViewTabsEnabled;
+}
+
+/** Store only a real per-Base exception; choosing the default removes stale data. */
+export function setHorizontalViewTabsForBase(
+	settings: ViewsPluginSettings,
+	path: string,
+	enabled: boolean,
+): void {
+	const normalizedPath = normalizeBasePath(path);
+	if (!normalizedPath) return;
+	const next = { ...settings.horizontalViewTabsByBase };
+	if (enabled === settings.horizontalViewTabsEnabled) delete next[normalizedPath];
+	else next[normalizedPath] = enabled;
+	settings.horizontalViewTabsByBase = next;
+}
+
+/** Keep a path-keyed choice attached to its Base after rename, or discard it on delete. */
+export function updateHorizontalViewTabsBasePath(
+	settings: ViewsPluginSettings,
+	oldPath: string,
+	newPath: string | null,
+): boolean {
+	const oldKey = normalizeBasePath(oldPath);
+	if (!Object.prototype.hasOwnProperty.call(settings.horizontalViewTabsByBase, oldKey)) return false;
+	const next = { ...settings.horizontalViewTabsByBase };
+	const enabled = next[oldKey];
+	delete next[oldKey];
+	const newKey = newPath === null ? '' : normalizeBasePath(newPath);
+	if (newKey && enabled !== undefined) next[newKey] = enabled;
+	settings.horizontalViewTabsByBase = next;
+	return true;
 }
 
 /**
