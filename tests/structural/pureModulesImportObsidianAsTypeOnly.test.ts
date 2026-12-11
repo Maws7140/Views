@@ -51,8 +51,8 @@ const PURE_MODULES = [
 	'src/logic/cmsInspector.ts',
 	'src/logic/cmsChangePlan.ts',
 	'src/logic/cmsDrafts.ts',
-	'src/cms/actions.ts',
 	'src/logic/cmsHistory.ts',
+	'src/cms/actions.ts',
 ];
 
 const OBSIDIAN_IMPORT_LINE_RE = /^\s*import\s+([^;]*?)\s+from\s+['"]obsidian['"]\s*;?\s*$/gm;
