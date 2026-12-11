@@ -4526,6 +4526,31 @@ body.is-phone .views-canvas-tool .svg-icon {
 .views-nav-section-editor { padding: 12px; margin: 12px 0; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); }
 @media (hover: none) { .views-nav-row .views-nav-pin { opacity: 1; } }
 @media (max-width: 480px) { .views-chart-host { padding: 10px; } .views-chart-data td, .views-chart-data th { padding: 6px; } }
+/* Explore: a bounded strip of note previews. Native scrolling handles touch gestures. */
+.views-explore { display: flex; flex-direction: column; min-height: 320px; max-width: 100%; overflow: hidden; }
+.views-explore-toolbar, .views-matrix-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px; border-bottom: 1px solid var(--background-modifier-border); }
+.views-explore-toolbar > span { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.views-explore-toolbar > button:last-child { margin-inline-start: auto; }
+.views-explore-viewport { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
+.views-explore.is-horizontal .views-explore-viewport { overflow-x: auto; overflow-y: hidden; }
+.views-explore.is-snapping .views-explore-viewport { scroll-snap-type: y proximity; }
+.views-explore.is-horizontal.is-snapping .views-explore-viewport { scroll-snap-type: x mandatory; }
+.views-explore-track { position: relative; min-height: 100%; }
+.views-explore-slot { position: absolute; box-sizing: border-box; padding: 10px; scroll-snap-align: start; }
+.views-explore-card { box-sizing: border-box; height: 100%; max-width: 900px; margin-inline: auto; display: flex; flex-direction: column; gap: 10px; padding: 16px; border: 1px solid var(--background-modifier-border); border-radius: 14px; background: var(--background-primary); overflow: hidden; }
+.views-explore-title { font-size: var(--h3-size); font-weight: var(--h3-weight); text-decoration: none; flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.views-explore-properties { display: flex; flex-wrap: wrap; gap: 6px; max-height: 64px; overflow: auto; flex-shrink: 0; }
+.views-explore-property { background: var(--background-secondary); padding: 2px 6px; border-radius: 5px; font-size: var(--font-smallest); overflow-wrap: anywhere; }
+.views-explore-body { flex: 1; min-height: 0; overflow: hidden; overflow-wrap: anywhere; position: relative; }
+.views-explore:not(.is-horizontal) .views-explore-body { mask-image: linear-gradient(to bottom, black calc(100% - 24px), transparent); }
+.views-explore.is-horizontal .views-explore-body { overflow-y: auto; }
+.views-explore-body img, .views-explore-body video { max-width: 100%; max-height: 320px; object-fit: contain; }
+.views-explore-actions { display: flex; gap: 6px; flex-wrap: wrap; flex-shrink: 0; }
+.views-explore-actions button { display: inline-flex; align-items: center; gap: 5px; min-height: 40px; }
+.views-explore-actions button[aria-pressed="true"] { color: var(--text-accent); background: var(--background-modifier-active-hover); }
+.views-explore-actions svg { width: 17px; height: 17px; }
+.views-action-editor-row { border-bottom: 1px solid var(--background-modifier-border); padding-block: 8px; }
+.views-comment-input { width: 100%; resize: vertical; }
 /* Native Bases note icons. The existing internal link remains untouched. */
 .bases-view[data-view-type="table"] .views-table-note-icon {
 	display: inline-flex;
