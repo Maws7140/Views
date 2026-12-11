@@ -17,7 +17,10 @@ The first safe foundation slice is now implemented but not deployed:
   vertical card windows, keyed DOM reuse, bounded pools, full-list drop indexes,
   and the legacy renderer available as the immediate rollback path.
 
-The remaining high-risk renderer replacements are Search/CMS virtual grids,
+The user subsequently reported the opt-in Kanban path was live-tested and very
+smooth. No trace, DOM-count, or percentile measurements were supplied, so that
+qualitative validation does not replace the remaining benchmark gates. The
+remaining high-risk renderer replacements are Search/CMS virtual grids,
 Collection reconciliation, and Graph Worker/WebGL2. The new Kanban path still
 needs live desktop/mobile trace and interaction validation before it becomes the
 default.
@@ -145,7 +148,7 @@ The safest first slice is narrow and measurable:
 1. add visibility controls;
 2. add missing Graph/Tree/CMS/Tab metrics and the benchmark fixtures;
 3. fix the Kanban composite key;
-4. implement keyed Kanban columns plus bounded vertical card windows behind an opt-in setting; **implemented, awaiting live trace validation**
+4. implement keyed Kanban columns plus bounded vertical card windows behind an opt-in setting; **implemented; user reports live validation as very smooth, quantitative trace still pending**
 5. compare old/new traces before making the new renderer default.
 
 That gives a native-quality Kanban foundation without giving up the plugin's richer Kanban, and it establishes primitives that reduce the cost of the remaining views.

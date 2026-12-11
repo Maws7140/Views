@@ -129,7 +129,7 @@ export interface SearchCallbacks {
 	/** Paints the first candidate in the chain that resolves. The renderer
 	 * holds the specs but not the resolution rules, which live in one place
 	 * (`renderCollectionIcon`) for the whole plugin. */
-	renderIcon(containerEl: HTMLElement, icons: string[]): void;
+	renderIcon(containerEl: HTMLElement, icons: string[], path: string): void;
 	/** Fired after every render pass that draws a page, with the paths on that
 	 * page right now: first render, a page change, and a query change that
 	 * reshuffles the page all funnel through the same call site in
@@ -378,10 +378,7 @@ export class SearchRenderer {
 		this.renderFooter();
 		this.inputEl.addEventListener('input', () => {
 			this.query = this.inputEl.value;
-			this.selected = 0;
-			this.selectedKey = null;
-			this.page = 0;
-			this.anchorIndex = 0;
+			this.resetForQueryChange();
 			this.scheduleFilter();
 		});
 		// Bound to the root, not the field: clicking Prev/Next or a row moves
@@ -582,11 +579,19 @@ export class SearchRenderer {
 		}
 		this.query = value;
 		this.inputEl.value = value;
+		this.resetForQueryChange();
+		this.renderResults();
+	}
+
+	/** A query defines a new logical result set. Keeping the old list's scroll
+	 * offset makes the virtual renderer start part-way through that new set, so
+	 * its first rows appear to be missing until the user scrolls upward. */
+	private resetForQueryChange(): void {
 		this.selected = 0;
 		this.selectedKey = null;
 		this.page = 0;
 		this.anchorIndex = 0;
-		this.renderResults();
+		this.resultsEl.scrollTop = 0;
 	}
 
 	private scheduleFilter(): void {
@@ -1148,7 +1153,7 @@ export class SearchRenderer {
 			console.error('[Views] Search row presentation failed', { path, error });
 			presentation = { title: path.split('/').pop()?.replace(/\.[^.]+$/, '') || path, subtitle: '', icons: [] };
 		}
-		if (presentation.icons.length) this.callbacks.renderIcon(mainEl.createSpan({ cls: 'views-ray-icon' }), presentation.icons);
+		if (presentation.icons.length) this.callbacks.renderIcon(mainEl.createSpan({ cls: 'views-ray-icon' }), presentation.icons, path);
 		mainEl.createSpan({ cls: 'views-ray-title', text: presentation.title });
 		if (presentation.subtitle) mainEl.createSpan({ cls: 'views-ray-subtitle', text: presentation.subtitle });
 	}
@@ -1610,4 +1615,3 @@ export class SearchRenderer {
 		}
 	}
 }
-

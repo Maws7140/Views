@@ -46,3 +46,12 @@ test('virtual column measurement keeps fixed widths and never reads intrinsic pa
 	frame!();
 	assert.equal(applied, 1);
 });
+
+test('a query change resets the result viewport before virtual rows are chosen', () => {
+	const p = prototype();
+	const state = { selected: 9, selectedKey: 'old-row', page: 3, anchorIndex: 600,
+		resultsEl: { scrollTop: 412 } };
+	p.resetForQueryChange.call(state);
+	assert.deepEqual(state, { selected: 0, selectedKey: null, page: 0, anchorIndex: 0,
+		resultsEl: { scrollTop: 0 } });
+});

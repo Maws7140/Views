@@ -3056,9 +3056,6 @@ body.is-phone .views-canvas-tool .svg-icon {
   padding: var(--size-2-3) var(--size-4-2);
   border-radius: var(--radius-m);
   cursor: var(--cursor);
-	contain: layout paint style;
-	content-visibility: auto;
-	contain-intrinsic-size: auto 42px;
 }
 
 /* Once column widths are measured and frozen (SearchRenderer.measureAndFreezeColumns),
@@ -3067,6 +3064,47 @@ body.is-phone .views-canvas-tool .svg-icon {
 .views-ray.is-columns-frozen .views-ray-row,
 .views-ray.is-columns-frozen .views-ray-header {
   min-width: 0;
+}
+
+/* Virtual Search mounts and reuses only a row window. Unlike the legacy path,
+   its first paint can precede the deferred column measurement/freeze pass, so
+   fixed tracks must constrain the mounted rows and header now, not one frame
+   later. This is deliberately only the grid item's minimum: putting
+   `max-width` or `overflow` on the row itself turns the subgrid into a clipped
+   nested viewport, breaking its shared tracks and the parent horizontal scroll.
+   Individual title/property cells retain the existing ellipsis/wrapping rules. */
+.views-ray.is-windowed .views-ray-row,
+.views-ray.is-windowed .views-ray-header {
+  min-width: 0;
+}
+
+/* Large continuous Search results use the same explicit-height contract as
+   native Bases Table. Rich values are clipped inside the row instead of
+   changing its geometry after the virtual offsets have been calculated. */
+.views-ray.is-windowed .views-ray-row {
+  position: absolute;
+  inset-inline-start: 0;
+  width: 100%;
+  box-sizing: border-box;
+  height: var(--views-ray-virtual-row-height, 44px);
+  overflow: hidden;
+  align-items: start;
+  column-gap: var(--size-4-4);
+}
+
+.views-ray.is-windowed .views-ray-group {
+  position: absolute;
+  inset-inline-start: 0;
+  width: 100%;
+  box-sizing: border-box;
+  height: var(--views-ray-virtual-heading-height, 32px);
+  overflow: hidden;
+}
+
+.views-ray.is-windowed .views-ray-row-main,
+.views-ray.is-windowed .views-ray-prop {
+  max-height: 100%;
+  overflow: hidden;
 }
 
 /* The header row: a subgrid of the same tracks every `.views-ray-row` uses, so
@@ -3118,8 +3156,18 @@ body.is-phone .views-canvas-tool .svg-icon {
    table and span the whole width. */
 .views-ray-group,
 .views-ray-notice,
-.views-ray-load-more {
+.views-ray-load-more,
+.views-ray-virtual-canvas {
   grid-column: 1 / -1;
+}
+
+/* Native Bases Table shape: this one stable canvas supplies the entire scroll
+   height. The bounded row window is absolutely positioned inside it, so rows
+   entering or leaving cannot alter document flow or the scroll anchor. */
+.views-ray-virtual-canvas {
+  position: relative;
+  min-width: 100%;
+  pointer-events: auto;
 }
 
 .views-ray-load-more {
@@ -3157,6 +3205,26 @@ body.is-phone .views-canvas-tool .svg-icon {
   transform: translateX(-50%);
   cursor: col-resize;
   touch-action: none;
+}
+
+/* Column reordering uses a full-height marker alongside the resize grips.
+   It must be out of grid flow: syncResizeHandleHeight deliberately gives the
+   marker the results scroll height, so an unpositioned marker creates an
+   equally tall implicit grid row before the virtual canvas and leaves the
+   first result thousands of pixels below the header. */
+.views-ray-drop-indicator {
+  position: absolute;
+  top: 0;
+  width: 2px;
+  transform: translateX(-50%);
+  background-color: var(--interactive-accent);
+  pointer-events: none;
+  opacity: 0;
+  z-index: 3;
+}
+
+.views-ray-drop-indicator.is-visible {
+  opacity: 1;
 }
 
 /* At rest the grip is invisible: only the 8px pointer target exists, no line
