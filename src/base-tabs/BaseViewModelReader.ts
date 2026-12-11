@@ -1,16 +1,19 @@
 import { App, parseYaml, TFile } from 'obsidian';
 import { LEGACY_VIEW_TYPE_IDS } from '../logic/viewTypeMigration';
 import { viewDefinitionsByType } from '../views/definitions';
+import { normalizeViewIcon } from '../logic/baseViewIcons';
 
 export interface BaseViewTabModel {
 	index: number;
 	name: string;
 	icon: string;
+	type: string;
+	customIcon: string | null;
 	active: boolean;
 }
 
 interface BaseDefinition {
-	views?: Array<{ name?: unknown; type?: unknown }>;
+	views?: Array<{ name?: unknown; type?: unknown; viewsIcon?: unknown }>;
 }
 
 /**
@@ -55,7 +58,7 @@ export class BaseViewModelReader {
 	async read(file: TFile | null, currentName: string): Promise<BaseViewTabModel[]> {
 		if (!(file instanceof TFile) || file.extension !== 'base') return [];
 		const source = await this.app.vault.cachedRead(file);
-		let views: Array<{ name?: unknown; type?: unknown }> = [];
+		let views: Array<{ name?: unknown; type?: unknown; viewsIcon?: unknown }> = [];
 		try {
 			const definition = parseYaml(source) as BaseDefinition | null;
 			views = Array.isArray(definition?.views) ? definition.views : [];
@@ -70,16 +73,18 @@ export class BaseViewModelReader {
 			return [{
 				index,
 				name,
-				icon: viewTypeIcon(type),
+				type,
+				customIcon: normalizeViewIcon(view.viewsIcon),
+				icon: normalizeViewIcon(view.viewsIcon) ?? viewTypeIcon(type),
 				active: name === currentName,
 			}];
 		});
 	}
 
-	private parseViewBlocks(source: string): Array<{ name: string; type: string }> {
-		const views: Array<{ name: string; type: string }> = [];
+	private parseViewBlocks(source: string): Array<{ name: string; type: string; viewsIcon?: string }> {
+		const views: Array<{ name: string; type: string; viewsIcon?: string }> = [];
 		let inViews = false;
-		let current: { name: string; type: string } | null = null;
+		let current: { name: string; type: string; viewsIcon?: string } | null = null;
 		for (const line of source.split(/\r?\n/)) {
 			if (/^views:\s*$/.test(line)) {
 				inViews = true;
@@ -95,6 +100,8 @@ export class BaseViewModelReader {
 			}
 			const name = line.match(/^\s{4}name:\s*(.+?)\s*$/);
 			if (name && current) current.name = this.unquote(name[1] ?? '');
+			const icon = line.match(/^\s{4}viewsIcon:\s*(.+?)\s*$/);
+			if (icon && current) current.viewsIcon = this.unquote(icon[1] ?? '');
 		}
 		if (current?.name) views.push(current);
 		return views;

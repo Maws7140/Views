@@ -1,14 +1,17 @@
-import { App, Menu, setIcon } from 'obsidian';
+import { App, Menu, setIcon, TFile } from 'obsidian';
 import { BaseViewModelReader, BaseViewTabModel } from './BaseViewModelReader';
 import type { BaseViewTabsHost } from './BaseViewTabsHost';
+import { BaseViewIconEditor, paintBaseViewIcon } from './BaseViewIconEditor';
 
 const NATIVE_ITEM_SELECTOR = '.bases-toolbar-item.bases-toolbar-views-menu';
 
 export class BaseViewTabsController {
 	private readonly toolbarEl: HTMLElement;
 	private readonly nativeItemEl: HTMLElement | null;
+	private readonly nativeButtonEl: HTMLElement | null;
 	private readonly tabsEl: HTMLElement;
 	private readonly modelReader: BaseViewModelReader;
+	private readonly iconEditor: BaseViewIconEditor;
 	private model: BaseViewTabModel[] = [];
 	private tabButtons: HTMLButtonElement[] = [];
 	private hiddenViewIndexes = new Set<number>();
@@ -24,6 +27,8 @@ export class BaseViewTabsController {
 		headerEl: HTMLElement,
 		observeResize: (element: Element, callback: () => void) => void,
 		unobserveResize: (element: Element, callback: () => void) => void,
+		isEnabledForBase: (file: TFile) => boolean,
+		setEnabledForBase: (file: TFile, enabled: boolean) => Promise<void>,
 	): BaseViewTabsController | null {
 		const toolbarEl = headerEl.querySelector<HTMLElement>('.bases-toolbar');
 		const nativeItemEl = headerEl.querySelector<HTMLElement>(NATIVE_ITEM_SELECTOR);
@@ -36,6 +41,8 @@ export class BaseViewTabsController {
 			nativeItemEl,
 			observeResize,
 			unobserveResize,
+			isEnabledForBase,
+			setEnabledForBase,
 		);
 	}
 
@@ -47,13 +54,17 @@ export class BaseViewTabsController {
 		nativeItemEl: HTMLElement | null,
 		private readonly observeResize: (element: Element, callback: () => void) => void,
 		private readonly unobserveResize: (element: Element, callback: () => void) => void,
+		private readonly isEnabledForBase: (file: TFile) => boolean,
+		private readonly setEnabledForBase: (file: TFile, enabled: boolean) => Promise<void>,
 	) {
 		this.toolbarEl = toolbarEl;
 		this.nativeItemEl = nativeItemEl;
-		const nativeButtonEl = nativeItemEl?.querySelector<HTMLElement>('.text-icon-button');
-		nativeButtonEl?.setAttr('aria-label', 'Manage Base views');
-		nativeButtonEl?.setAttr('title', 'Manage Base views');
+		this.nativeButtonEl = nativeItemEl?.querySelector<HTMLElement>('.text-icon-button') ?? null;
+		this.nativeButtonEl?.setAttr('aria-label', 'Manage Base views');
+		this.nativeButtonEl?.setAttr('title', 'Manage Base views');
+		this.nativeButtonEl?.addEventListener('click', this.scheduleNativeMenuEnhancement, true);
 		this.modelReader = new BaseViewModelReader(app);
+		this.iconEditor = new BaseViewIconEditor(app, host, () => this.scheduleRefresh());
 		this.tabsEl = document.createElement('div');
 		this.tabsEl.className = 'views-view-tabs';
 		this.tabsEl.setAttribute('role', 'tablist');
@@ -77,23 +88,88 @@ export class BaseViewTabsController {
 		this.disposed = true;
 		if (this.refreshTimer !== null) window.clearTimeout(this.refreshTimer);
 		if (this.layoutFrame !== null) window.cancelAnimationFrame(this.layoutFrame);
+		this.nativeButtonEl?.removeEventListener('click', this.scheduleNativeMenuEnhancement, true);
 		this.unobserveResize(this.toolbarEl, this.scheduleLayout);
 		this.headerEl.removeClass('views-tabs-enabled');
 		this.tabsEl.remove();
+		this.iconEditor.destroy();
 	}
 
 	private async refresh(): Promise<void> {
 		if (this.disposed || !this.toolbarEl.isConnected) return;
-		const model = await this.modelReader.read(
-			this.host.getFile(),
-			this.host.getCurrentViewName(),
-		);
+		const file = this.host.getFile();
+		if (!(file instanceof TFile)) {
+			this.disableEnhancement();
+			return;
+		}
+		const model = await this.modelReader.read(file, this.host.getCurrentViewName());
 		if (this.disposed || !this.headerEl.isConnected) return;
-		if (!model.length) {
+		if (this.host.getFile()?.path !== file.path) return;
+		this.model = model;
+		this.iconEditor.paintNativeButton(this.nativeButtonEl, model);
+		if (!model.length || !this.isEnabledForBase(file)) {
 			this.disableEnhancement();
 			return;
 		}
 		this.render(model);
+	}
+
+	private readonly scheduleNativeMenuEnhancement = (): void => {
+		window.setTimeout(() => this.enhanceNativeMenu(), 0);
+	};
+
+	private enhanceNativeMenu(): void {
+		const file = this.host.getFile();
+		if (!(file instanceof TFile)) return;
+		const menus = Array.from(document.querySelectorAll<HTMLElement>('.menu'))
+			.filter((menu) => menu.isConnected && !menu.hidden);
+		const menu = menus[menus.length - 1];
+		const itemsEl = menu?.querySelector<HTMLElement>('.bases-toolbar-items');
+		if (!menu || !itemsEl) return;
+		this.iconEditor.enhanceMenu(itemsEl, this.model);
+		if (itemsEl.querySelector('.views-tabs-menu-group')) return;
+		const enabled = this.isEnabledForBase(file);
+		const group = document.createElement('div');
+		group.className = 'suggestion-group views-tabs-menu-group';
+		group.dataset.group = 'display';
+		const item = group.createDiv({
+			cls: `suggestion-item bases-toolbar-menu-item views-tabs-menu-item${enabled ? ' mod-active' : ''}`,
+		});
+		item.setAttrs({
+			role: 'menuitemcheckbox',
+			'aria-checked': enabled ? 'true' : 'false',
+			tabindex: '0',
+		});
+		const infoEl = item.createDiv({ cls: 'bases-toolbar-menu-item-info' });
+		setIcon(infoEl.createDiv({ cls: 'bases-toolbar-menu-item-info-icon' }), 'panels-top-left');
+		infoEl.createDiv({ cls: 'bases-toolbar-menu-item-name', text: 'Horizontal view tabs' });
+		const stateEl = item.createDiv({ cls: 'clickable-icon bases-toolbar-menu-item-icon views-tabs-menu-state' });
+		setIcon(stateEl, enabled ? 'toggle-right' : 'toggle-left');
+		const activate = () => {
+			item.closest<HTMLElement>('.menu')?.remove();
+			void this.toggleForBase(file);
+		};
+		item.addEventListener('click', activate);
+		item.addEventListener('keydown', (event) => {
+			if (event.key !== 'Enter' && event.key !== ' ') return;
+			event.preventDefault();
+			activate();
+		});
+		const actions = itemsEl.querySelector<HTMLElement>('.suggestion-group[data-group="actions"]');
+		itemsEl.insertBefore(group, actions);
+	}
+
+	private async toggleForBase(file: TFile): Promise<void> {
+		if (this.activating) return;
+		this.activating = true;
+		try {
+			await this.setEnabledForBase(file, !this.isEnabledForBase(file));
+			await this.refresh();
+		} catch (error) {
+			console.error('[Views] Could not save the Base tabs preference.', error);
+		} finally {
+			this.activating = false;
+		}
 	}
 
 	private render(model: BaseViewTabModel[]): void {
@@ -123,12 +199,24 @@ export class BaseViewTabsController {
 				tabindex: view.active ? '0' : '-1',
 			},
 		});
-		setIcon(button.createSpan({ cls: 'views-view-tab-icon' }), view.icon);
+		const icon = button.createSpan({ cls: 'views-view-tab-icon', attr: { title: `Change icon for ${view.name}` } });
+		paintBaseViewIcon(icon, view, this.app);
 		button.createSpan({ cls: 'views-view-tab-label', text: view.name });
-		button.addEventListener('click', () => {
+		button.addEventListener('click', (event) => {
+			if (event.target instanceof Element && event.target.closest('.views-view-tab-icon')) {
+				event.preventDefault(); event.stopPropagation(); this.iconEditor.open(view); return;
+			}
 			if (!view.active && !this.activating) void this.activate(view);
 		});
-		button.addEventListener('keydown', (event) => this.handleKeyDown(event, index));
+		button.addEventListener('contextmenu', event => {
+			event.preventDefault(); event.stopPropagation();
+			new Menu().addItem(item => item.setTitle('Change view icon…').setIcon('smile')
+				.onClick(() => this.iconEditor.open(view))).showAtMouseEvent(event);
+		});
+		button.addEventListener('keydown', (event) => {
+			if (event.key === 'F2') { event.preventDefault(); this.iconEditor.open(view); return; }
+			this.handleKeyDown(event, index);
+		});
 		return button;
 	}
 
@@ -152,17 +240,27 @@ export class BaseViewTabsController {
 			.map((view, index) => ({ view, index }))
 			.filter(({ index }) => this.hiddenViewIndexes.has(index));
 		if (!hiddenViews.length) return;
-		const menu = new Menu();
+		const menu = new Menu().setUseNativeMenu(false);
 		for (const { view, index } of hiddenViews) {
 			menu.addItem((item) => item
-				.setTitle(view.name)
-				.setIcon(view.icon)
+				.setTitle(this.overflowTitle(view))
+				.setIcon(view.customIcon ? null : view.icon)
 				.setChecked(view.active)
 				.onClick(() => {
 					if (!view.active && this.tabButtons[index] && !this.activating) void this.activate(view);
 				}));
 		}
 		menu.showAtMouseEvent(event);
+	}
+
+	private overflowTitle(view: BaseViewTabModel): string | DocumentFragment {
+		if (!view.customIcon) return view.name;
+		const fragment = document.createDocumentFragment();
+		const glyph = document.createElement('span'); glyph.className = 'views-base-overflow-icon';
+		fragment.append(glyph, document.createTextNode(view.name));
+		// Menu titles are attached only when shown; defer the shared renderer.
+		window.setTimeout(() => paintBaseViewIcon(glyph, view, this.app), 0);
+		return fragment;
 	}
 
 	private handleKeyDown(event: KeyboardEvent, index: number): void {

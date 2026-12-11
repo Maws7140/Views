@@ -1,8 +1,19 @@
 import { App, TFile, WorkspaceLeaf } from 'obsidian';
+import type { BasesViewConfig } from 'obsidian';
+
+export type EditableBaseViewConfig = BasesViewConfig & { type?: string };
+
+/** Narrow adapter around native and embedded query controllers. */
+function viewConfigs(controller: unknown): EditableBaseViewConfig[] {
+	const views = (controller as { query?: { views?: unknown } } | null)?.query?.views;
+	return Array.isArray(views) ? views.filter((view): view is EditableBaseViewConfig => !!view && typeof view.name === 'string'
+		&& typeof view.get === 'function' && typeof view.set === 'function') : [];
+}
 
 export interface BaseViewTabsHost {
 	getFile(): TFile | null;
 	getCurrentViewName(): string;
+	getViewConfigs(): EditableBaseViewConfig[];
 	selectView(name: string): Promise<void>;
 }
 
@@ -22,6 +33,10 @@ export class WorkspaceLeafBaseViewTabsHost implements BaseViewTabsHost {
 	getCurrentViewName(): string {
 		const viewName = this.leaf.getViewState().state?.viewName;
 		return typeof viewName === 'string' ? viewName : '';
+	}
+
+	getViewConfigs(): EditableBaseViewConfig[] {
+		return viewConfigs((this.leaf.view as unknown as { controller?: unknown }).controller);
 	}
 
 	async selectView(name: string): Promise<void> {
@@ -51,6 +66,8 @@ export class EmbeddedBaseViewTabsHost implements BaseViewTabsHost {
 	getCurrentViewName(): string {
 		return typeof this.controller.viewName === 'string' ? this.controller.viewName : '';
 	}
+
+	getViewConfigs(): EditableBaseViewConfig[] { return viewConfigs(this.controller); }
 
 	async selectView(name: string): Promise<void> {
 		if (typeof this.controller.selectView !== 'function') {

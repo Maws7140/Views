@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isPropertyColorEnabled, normalizeColorPropertyId, type ViewsPluginSettings } from '../../src/settings/settings';
+import {
+	horizontalViewTabsEnabledForBase,
+	isPropertyColorEnabled,
+	normalizeColorPropertyId,
+	setHorizontalViewTabsForBase,
+	updateHorizontalViewTabsBasePath,
+	type ViewsPluginSettings,
+} from '../../src/settings/settings';
 
 test('normalizeColorPropertyId defaults a bare key to a note property, lowercased', () => {
 	assert.equal(normalizeColorPropertyId('Status'), 'note.status');
@@ -41,12 +48,38 @@ function baseSettings(overrides: Partial<ViewsPluginSettings> = {}): ViewsPlugin
 		tableColorEnabledProperties: [],
 		tableColorDisabledBases: [],
 		horizontalViewTabsEnabled: true,
+		horizontalViewTabsByBase: {},
 		timelineViewports: {},
 		propertyValueColorOverrides: {},
 		viewTypeMigrationDone: false,
 		...overrides,
 	};
 }
+
+test('horizontal Base tabs use the global default until that Base has an override', () => {
+	const settings = baseSettings({ horizontalViewTabsEnabled: true });
+	assert.equal(horizontalViewTabsEnabledForBase(settings, 'Projects/Work.base'), true);
+	setHorizontalViewTabsForBase(settings, 'Projects/Work.base', false);
+	assert.equal(horizontalViewTabsEnabledForBase(settings, 'Projects/Work.base'), false);
+	assert.equal(horizontalViewTabsEnabledForBase(settings, 'Projects/Other.base'), true);
+});
+
+test('choosing the global Base tabs default removes the per-Base exception', () => {
+	const settings = baseSettings({
+		horizontalViewTabsEnabled: false,
+		horizontalViewTabsByBase: { 'Projects/Work.base': true },
+	});
+	setHorizontalViewTabsForBase(settings, '\\Projects\\Work.base', false);
+	assert.deepEqual(settings.horizontalViewTabsByBase, {});
+});
+
+test('a per-Base tabs exception follows a rename and is removed on delete', () => {
+	const settings = baseSettings({ horizontalViewTabsByBase: { 'Projects/Work.base': true } });
+	updateHorizontalViewTabsBasePath(settings, 'Projects/Work.base', 'Archive/Work.base');
+	assert.deepEqual(settings.horizontalViewTabsByBase, { 'Archive/Work.base': true });
+	updateHorizontalViewTabsBasePath(settings, 'Archive/Work.base', null);
+	assert.deepEqual(settings.horizontalViewTabsByBase, {});
+});
 
 test('isPropertyColorEnabled is false outright when tableColorsEnabled is off', () => {
 	const settings = baseSettings({ tableColorsEnabled: false, tableColorEnabledProperties: ['note.status'] });

@@ -1,5 +1,4 @@
 import { App, Component, TFile, WorkspaceLeaf } from 'obsidian';
-import type { ViewsPluginSettings } from '../settings/settings';
 import { BaseViewTabsController } from './BaseViewTabsController';
 import {
 	EmbeddedBasesController,
@@ -31,7 +30,9 @@ export class BaseViewTabsEnhancer extends Component {
 
 	constructor(
 		private readonly app: App,
-		private readonly getSettings: () => ViewsPluginSettings,
+		private readonly setEnabledForBase: (file: TFile, enabled: boolean) => Promise<void>,
+		private readonly isEnabledForBase: (file: TFile) => boolean,
+		private readonly updateBasePath: (oldPath: string, newPath: string | null) => Promise<void>,
 	) {
 		super();
 	}
@@ -43,6 +44,14 @@ export class BaseViewTabsEnhancer extends Component {
 		this.registerEvent(this.app.vault.on('modify', (file) => {
 			if (!(file instanceof TFile) || file.extension !== 'base') return;
 			for (const controller of this.controllers.values()) controller.scheduleRefresh();
+		}));
+		this.registerEvent(this.app.vault.on('rename', (file, oldPath) => {
+			if (!(file instanceof TFile) || file.extension !== 'base') return;
+			void this.updateBasePath(oldPath, file.path);
+		}));
+		this.registerEvent(this.app.vault.on('delete', (file) => {
+			if (!(file instanceof TFile) || file.extension !== 'base') return;
+			void this.updateBasePath(file.path, null);
 		}));
 		this.observer = new MutationObserver((records) => this.handleMutations(records));
 		this.observer.observe(document.body, {
@@ -72,18 +81,13 @@ export class BaseViewTabsEnhancer extends Component {
 	 * the overflow menu and always keeps the active view visible.
 	 */
 	refresh(): void {
-		if (!this.getSettings().horizontalViewTabsEnabled) {
-			for (const controller of this.controllers.values()) controller.destroy();
-			this.controllers.clear();
-			return;
-		}
 		for (const leaf of this.app.workspace.getLeavesOfType('bases')) this.attachLeaf(leaf);
 		this.attachEmbeddedBases();
+		for (const controller of this.controllers.values()) controller.scheduleRefresh();
 		this.prune();
 	}
 
 	private handleMutations(records: MutationRecord[]): void {
-		if (!this.getSettings().horizontalViewTabsEnabled) return;
 		for (const record of records) {
 			for (const node of Array.from(record.addedNodes)) {
 				if (!(node instanceof HTMLElement)) continue;
@@ -109,6 +113,8 @@ export class BaseViewTabsEnhancer extends Component {
 			header,
 			(element, callback) => this.observeResize(element, callback),
 			(element, callback) => this.unobserveResize(element, callback),
+			this.isEnabledForBase,
+			this.setEnabledForBase,
 		);
 		if (controller) this.controllers.set(header, controller);
 	}
@@ -133,6 +139,8 @@ export class BaseViewTabsEnhancer extends Component {
 			header,
 			(element, callback) => this.observeResize(element, callback),
 			(element, callback) => this.unobserveResize(element, callback),
+			this.isEnabledForBase,
+			this.setEnabledForBase,
 		);
 		if (controller) this.controllers.set(header, controller);
 	}
