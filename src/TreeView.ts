@@ -12,6 +12,7 @@ import { renderPropertyValue } from './ui/PropertyValueRenderer';
 import { writeBooleanProperty } from './ui/writeBooleanProperty';
 import type ViewsPlugin from './main';
 import { reportPerformance } from './performance/metrics';
+import { stampIconPickProperties } from './ui/iconPickTarget';
 
 // The wire value written into every .base file that uses this view. It can
 // never change once a vault has one on disk, the same permanent-id rule
@@ -303,6 +304,7 @@ export class TreeView extends BasesView {
 		const entries = this.data?.data ?? [];
 		const typeProperty = this.config.getAsPropertyId('typeProperty');
 		const appearance = readAppearanceConfig(this.config);
+		stampIconPickProperties(this.containerEl, appearance);
 
 		const model = this.lastModel = buildTreeModel(this.groups(), {
 			nestBy: this.nestByProperties(),
@@ -321,6 +323,7 @@ export class TreeView extends BasesView {
 		const expandToDepth = this.numberOption('expandToDepth', DEFAULT_EXPAND_DEPTH);
 		const colorOf = this.colorResolver(entries, typeProperty);
 		const iconsOf = this.iconResolver(entries, appearance);
+		const onIconClick = (path: string) => this.plugin.iconActions?.openPath(path, { icon: appearance.iconProperty, color: appearance.iconColorProperty });
 		const renderProperties = this.propertyRenderer(entries);
 
 		const mode = this.layoutMode();
@@ -338,6 +341,7 @@ export class TreeView extends BasesView {
 				toggled: this.toggled,
 				colorOf,
 				iconsOf,
+				onIconClick,
 				// The same palette a table, a card and a Kanban board colour
 				// values from, so a branch is not a colour system of its own.
 				palette: resolveColorPalette(this.plugin.settings.colorPack, this.plugin.settings.customPalette),
@@ -355,6 +359,7 @@ export class TreeView extends BasesView {
 				toggled: this.toggled,
 				colorOf,
 				iconsOf,
+				onIconClick,
 			});
 		}
 		reportPerformance('tree update', startedAt, {

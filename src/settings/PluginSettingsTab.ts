@@ -1,7 +1,12 @@
 import { App, parseYaml, PluginSettingTab, Setting } from 'obsidian';
 import type ViewsPlugin from '../main';
-import { clearPropertyValueColorOverride, isPropertyColorEnabled, normalizeColorPropertyId } from './settings';
+import { clearPropertyValueColorOverride, isPropertyColorEnabled, normalizeColorPropertyId, setPropertyValueColorOverride } from './settings';
+import { ColorPickerModal, cssColorToHex } from '../ui/ColorPickerModal';
+import { COLOR_PACKS, isCssColor, parseCustomPalette, resolveColorPalette } from '../table-colors/palettes';
 import { VIEW_DEFINITIONS } from '../views/definitions';
+import { normalizeIconProperty } from '../logic/tableIcons';
+import { normalizeIconColorProperty } from '../logic/iconStyle';
+import { renderSemanticIconSettings } from '../icons/SemanticIconSettings';
 
 type SettingsSection = 'general' | 'colors';
 
@@ -52,13 +57,16 @@ export class TimelinePluginSettingTab extends PluginSettingTab {
 	private renderGeneralSettings(container: HTMLElement): void {
 		new Setting(container)
 			.setName('Horizontal Base view tabs')
-			.setDesc('Show Base views as responsive horizontal tabs while preserving the native view manager in Obsidian.')
+			.setDesc('Set the default for Base files. Use Horizontal view tabs in any Base\'s Views selector to override it for that Base.')
 			.addToggle((toggle) => toggle
 				.setValue(this.plugin.settings.horizontalViewTabsEnabled)
 				.onChange(async (value) => {
 					this.plugin.settings.horizontalViewTabsEnabled = value;
 					await this.plugin.saveSettings();
 				}));
+
+		this.renderTableIconSettings(container);
+		renderSemanticIconSettings(container, this.plugin.semanticIcons);
 
 		container.createEl('h3', { text: 'Available views' });
 		container.createEl('p', {
@@ -130,6 +138,55 @@ export class TimelinePluginSettingTab extends PluginSettingTab {
 
 	}
 
+	private renderTableIconSettings(container: HTMLElement): void {
+		const icons = this.plugin.settings.tableIcons;
+		container.createEl('h3', { text: 'Native table icons' });
+		container.createEl('p', { text: 'Show note icons beside file names and linked notes in regular Bases tables. Select an icon to open the searchable emoji and Lucide picker. Icons are saved in the note, so other Views can use them too.' });
+		new Setting(container).setName('Show table icons')
+			.setDesc('Does not change native link navigation or require a separate icon column.')
+			.addToggle(toggle => toggle.setValue(icons.enabled).onChange(async value => {
+				icons.enabled = value; await this.plugin.saveSettings();
+			}));
+		new Setting(container).setName('Note icon property').setDesc('Frontmatter property used for reading and saving icons. Default: icon.')
+			.addText(text => {
+				text.setValue(icons.property).setPlaceholder('icon');
+				text.inputEl.addEventListener('change', () => {
+					icons.property = normalizeIconProperty(text.getValue());
+					text.setValue(icons.property); void this.plugin.saveSettings();
+				});
+			});
+		new Setting(container).setName('Icon background color property')
+			.setDesc('The name of the note property that stores the color, not the color itself. Pick colors from the swatch on that property in a note, by clicking a note icon in a table, or with right-click > Change icon and color. The color fills only the icon square, never the image or the row. Default: iconColor.')
+			.addText(text => {
+				text.setValue(icons.colorProperty).setPlaceholder('iconColor');
+				text.inputEl.addEventListener('change', () => {
+					icons.colorProperty = normalizeIconColorProperty(text.getValue());
+					text.setValue(icons.colorProperty); void this.plugin.saveSettings();
+				});
+			});
+		new Setting(container).setName('Folder icon source').setDesc('Use the same inherited icon sources as Collection and the other Views.')
+			.addDropdown(dropdown => dropdown.addOptions({ none: 'None', rules: 'Views folder rules', 'notebook-navigator': 'Notebook Navigator' })
+				.setValue(icons.folderSource).onChange(async value => {
+					icons.folderSource = value as typeof icons.folderSource;
+					this.display(); await this.plugin.saveSettings();
+				}));
+		if (icons.folderSource !== 'none') {
+			new Setting(container).setName('Inherit folder icons').addToggle(toggle => toggle.setValue(icons.inheritFolders).onChange(async value => {
+				icons.inheritFolders = value; await this.plugin.saveSettings();
+			}));
+		}
+		if (icons.folderSource === 'rules') {
+			new Setting(container).setName('Folder icon rules').setDesc('One path=icon rule per line. Example: Projects=lucide-folder. A note icon overrides its folder.')
+				.addTextArea(text => {
+					text.setValue(icons.folderRules.join('\n')).setPlaceholder('Projects=lucide-folder');
+					text.inputEl.addEventListener('change', () => {
+						icons.folderRules = text.getValue().split('\n').map(rule => rule.trim()).filter(Boolean);
+						void this.plugin.saveSettings();
+					});
+				});
+		}
+	}
+
 	private renderColorSettings(container: HTMLElement): void {
 		container.createEl('h3', { text: 'Automatic property colors' });
 		container.createEl('p', {
@@ -158,21 +215,14 @@ export class TimelinePluginSettingTab extends PluginSettingTab {
 				.setValue(this.plugin.settings.colorPack)
 				.onChange(async (value) => {
 					this.plugin.settings.colorPack = value as typeof this.plugin.settings.colorPack;
-					await this.plugin.saveSettings();
 					this.display();
+					await this.plugin.saveSettings();
 				}));
 
+		this.renderPackPreview(container);
+
 		if (this.plugin.settings.colorPack === 'custom') {
-			new Setting(container)
-				.setName('Custom palette')
-				.setDesc('Comma-separated CSS colors. Invalid entries are ignored.')
-				.addTextArea((text) => text
-					.setPlaceholder('#2563eb, #059669, #d97706')
-					.setValue(this.plugin.settings.customPalette)
-					.onChange(async (value) => {
-						this.plugin.settings.customPalette = value;
-						await this.plugin.saveSettings();
-					}));
+			this.renderCustomPalette(container);
 		}
 
 		container.createEl('h3', { text: 'Properties' });
@@ -226,6 +276,58 @@ export class TimelinePluginSettingTab extends PluginSettingTab {
 	 * the vault is the source of that, and this tab has no query over it.
 	 * Right-click a colored pill anywhere in a Base to set one.
 	 */
+	/** The colors the chosen pack hands out, so picking a pack is not blind. */
+	private renderPackPreview(container: HTMLElement): void {
+		const pack = this.plugin.settings.colorPack;
+		const colors = pack === 'custom' ? parseCustomPalette(this.plugin.settings.customPalette) : COLOR_PACKS[pack];
+		if (!colors.length) return;
+		const strip = container.createDiv({ cls: 'views-palette-preview', attr: { 'aria-label': 'Colors in this pack' } });
+		for (const color of colors) {
+			strip.createSpan({ cls: 'views-palette-preview-chip', attr: { title: color } }).style.setProperty('--views-chip-color', color);
+		}
+	}
+
+	/** Chips for each palette color, plus Add, instead of a comma-separated text box. */
+	private renderCustomPalette(container: HTMLElement): void {
+		const colors = parseCustomPalette(this.plugin.settings.customPalette);
+		const invalid = this.plugin.settings.customPalette.split(/[\s,;]+/).map(v => v.trim()).filter(v => v && !isCssColor(v));
+		// The palette is stored as one comma-separated string, so a color with
+		// spaces or commas inside it, such as rgb(1, 2, 3), is stored as hex.
+		const storable = (color: string) => /[\s,;]/.test(color) ? cssColorToHex(color) ?? color : color;
+		const save = async (next: string[]) => {
+			this.plugin.settings.customPalette = next.map(storable).join(', ');
+			this.display();
+			await this.plugin.saveSettings();
+		};
+		const setting = new Setting(container)
+			.setName('Custom palette')
+			.setDesc(colors.length
+				? 'Click a color to change or remove it. Colors are handed out in this order.'
+				: 'No colors yet. Add one to start; until then the Notion pack is used.');
+		const list = setting.controlEl.createDiv({ cls: 'views-palette-editor' });
+		colors.forEach((color, index) => {
+			const chip = list.createEl('button', { cls: 'views-palette-editor-chip', attr: { type: 'button', title: `${color}. Change or remove`, 'aria-label': `Color ${index + 1}, ${color}. Change or remove` } });
+			chip.style.setProperty('--views-chip-color', color);
+			chip.addEventListener('click', () => new ColorPickerModal(this.app, {
+				title: `Palette color ${index + 1}`,
+				current: color,
+				swatches: colors,
+				clearLabel: 'Remove from palette',
+				onSave: (value) => save(value ? colors.map((c, i) => i === index ? value : c) : colors.filter((_, i) => i !== index)),
+			}).open());
+		});
+		const add = list.createEl('button', { cls: 'views-palette-editor-add', text: 'Add color', attr: { type: 'button' } });
+		add.addEventListener('click', () => new ColorPickerModal(this.app, {
+			title: 'Add a palette color',
+			swatches: colors,
+			saveLabel: 'Add',
+			onSave: (value) => value ? save([...colors, value]) : undefined,
+		}).open());
+		if (invalid.length) {
+			setting.descEl.createDiv({ cls: 'mod-warning', text: `Ignored, not colors: ${invalid.join(', ')}. They are dropped on the next edit.` });
+		}
+	}
+
 	private renderValueColorOverrides(container: HTMLElement): void {
 		const overrides = this.plugin.settings.propertyValueColorOverrides;
 		const entries = Object.entries(overrides)
@@ -248,14 +350,28 @@ export class TimelinePluginSettingTab extends PluginSettingTab {
 				.addExtraButton((button) => {
 					button.extraSettingsEl.addClass('views-value-color-swatch');
 					button.extraSettingsEl.style.setProperty('--views-swatch-color', hex);
-					button.setTooltip(hex);
+					button.setTooltip(`${hex}. Change color`);
+					button.onClick(() => new ColorPickerModal(this.app, {
+						title: `Color for "${seed}"`,
+						description: `Applies everywhere ${this.propertyLabel(property)} shows a colored pill.`,
+						current: hex,
+						swatches: resolveColorPalette(this.plugin.settings.colorPack, this.plugin.settings.customPalette),
+						clearLabel: 'Reset to automatic',
+						onSave: async (value) => {
+							const next = cssColorToHex(value);
+							if (next) setPropertyValueColorOverride(this.plugin.settings, property, seed, next);
+							else clearPropertyValueColorOverride(this.plugin.settings, property, seed);
+							this.display();
+							await this.plugin.saveSettings();
+						},
+					}).open());
 				})
 				.addButton((button) => button
 					.setButtonText('Reset')
 					.onClick(async () => {
 						clearPropertyValueColorOverride(this.plugin.settings, property, seed);
-						await this.plugin.saveSettings();
 						this.display();
+						await this.plugin.saveSettings();
 					}));
 		}
 	}
