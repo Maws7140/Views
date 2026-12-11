@@ -10,6 +10,10 @@ import type { BasesPropertyId } from 'obsidian';
 
 export interface CmsInspectorRow {
 	path: string;
+	/** Complete raw YAML frontmatter for the native bulk Properties editor. */
+	frontmatter: Map<string, unknown>;
+	/** False when the selected path could not be safely read or edited. */
+	available?: boolean;
 	/** Raw values, one per inspected property, however `CmsView` chose to
 	 * read them (a Bases `entry.getValue`, a raw frontmatter read). Absent
 	 * from the map and present-but-blank are treated the same way here: both
@@ -24,6 +28,10 @@ export interface CmsInspectedValue {
 	/** What the bucket shows: the seed itself, except a boolean, which reads
 	 * as Yes/No rather than true/false. */
 	display: string;
+	/** The original raw value. The property panel returns this to a set action
+	 * instead of attempting to reconstruct it from `display`, which preserves
+	 * a boolean, number, null, or list item exactly as frontmatter stored it. */
+	value: unknown;
 	count: number;
 }
 
@@ -65,7 +73,7 @@ function inspectProperty(rows: CmsInspectorRow[], property: BasesPropertyId): Cm
 			const seed = cmsValueSeed(item);
 			const existing = buckets.get(seed);
 			if (existing) existing.count += 1;
-			else buckets.set(seed, { seed, display: cmsValueDisplay(item, seed), count: 1 });
+			else buckets.set(seed, { seed, display: cmsValueDisplay(item, seed), value: item, count: 1 });
 		}
 	}
 	const values = [...buckets.values()].sort((a, b) => b.count - a.count);

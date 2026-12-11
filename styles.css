@@ -628,9 +628,11 @@
 
 /* CMS view: property panel and preview modal --------------------------- */
 
-.views-cms-property-panel .modal-content {
+.modal-content.views-cms-property-panel {
+  box-sizing: border-box;
+  width: 100%;
   padding: 20px;
-  max-width: 480px;
+  max-width: 560px;
   max-height: 70vh;
   overflow-y: auto;
 }
@@ -658,6 +660,56 @@
   font-weight: var(--font-medium);
 }
 
+/* The CMS does not restyle or recreate property rows: this host contains
+   Obsidian's complete metadata-container and lets app.css own its behavior. */
+.views-cms-native-metadata-host {
+  margin: 0 calc(var(--size-4-3) * -1);
+}
+
+.views-cms-native-metadata-host > .metadata-container {
+  --metadata-label-width: 10em;
+}
+
+.views-cms-native-unavailable {
+  margin: var(--size-4-4) var(--size-4-3);
+  padding: var(--size-4-3);
+  border: 1px solid var(--background-modifier-error);
+  border-radius: var(--radius-s);
+  color: var(--text-error);
+}
+
+.views-cms-panel-property-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.views-cms-panel-more {
+  margin-inline-start: auto;
+  flex: none;
+}
+
+.views-cms-panel-native-row {
+  display: grid;
+  gap: var(--size-2-2);
+  margin: var(--size-4-2) 0;
+  padding: var(--size-2-3) var(--size-4-2);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background: var(--background-primary);
+}
+
+.views-cms-panel-native-value { min-width: 0; }
+.views-cms-panel-native-value > * { max-width: 100%; }
+.views-cms-panel-native-row.is-mixed { border-style: dashed; }
+
+.views-cms-panel-mixed-hint,
+.views-cms-panel-values-label {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
 .views-cms-panel-badge,
 .views-cms-panel-missing {
   padding: 1px var(--size-2-2);
@@ -674,6 +726,8 @@
   gap: var(--size-2-2);
   margin-bottom: var(--size-2-3);
 }
+
+.views-cms-panel-values-label { flex-basis: 100%; }
 
 .views-cms-panel-value-btn {
   display: inline-flex;
@@ -707,6 +761,21 @@
   margin-bottom: var(--size-2-2);
 }
 
+.views-cms-panel-secondary-action {
+  display: flex;
+  align-items: center;
+  gap: var(--size-2-2);
+  margin-top: var(--size-4-2);
+  padding-top: var(--size-4-2);
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.views-cms-panel-secondary-action .views-cms-panel-action-row {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
 .views-cms-panel-input {
   flex: 1;
   min-width: 0;
@@ -720,6 +789,72 @@
 .views-cms-panel-btn {
   padding: var(--size-2-1) var(--size-4-3);
   font-size: var(--font-ui-smaller);
+}
+
+/* The footer stays available while a panel with many properties scrolls.
+   It owns the single transition from harmless drafts to the preview, so
+   hiding it below the final property section would invite one-at-a-time use. */
+.views-cms-panel-drafts {
+  position: sticky;
+  bottom: -20px;
+  margin: var(--size-4-3) -20px -20px;
+  padding: var(--size-4-3) 20px;
+  border-top: 1px solid var(--background-modifier-border);
+  background-color: var(--background-primary);
+  box-shadow: 0 -6px 12px color-mix(in srgb, var(--background-primary) 72%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-4-3);
+}
+
+.views-cms-panel-change-count {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+.views-cms-panel-draft-actions {
+  justify-content: flex-end;
+}
+
+.views-cms-panel-drafts h3 {
+  margin: 0 0 var(--size-2-3);
+  font-size: var(--font-ui-small);
+}
+
+.views-cms-panel-stage-notice {
+  padding: var(--size-2-2) var(--size-2-3);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background-color: var(--background-secondary);
+}
+
+.views-cms-panel-draft-list {
+  display: grid;
+  gap: var(--size-2-2);
+  margin: 0 0 var(--size-4-3);
+  padding: 0;
+  list-style: none;
+}
+
+.views-cms-panel-draft-list li,
+.views-cms-panel-draft-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-2-2);
+}
+
+.views-cms-panel-draft-list li {
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.views-cms-panel-draft-list li span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .views-cms-preview-modal .modal-content {
@@ -3254,7 +3389,6 @@ body.is-phone .views-canvas-tool .svg-icon {
   padding: var(--size-2-1) var(--size-4-2);
 }
 
-.views-cms-row,
 .views-tree-row {
 	contain: layout paint style;
 	content-visibility: auto;
@@ -3535,7 +3669,9 @@ body.is-phone .views-canvas-tool .svg-icon {
   display: grid;
   grid-column: 1 / -1;
   grid-template-columns: subgrid;
-  min-width: max-content;
+  /* Shared tracks own the width. Row containment/content-visibility breaks
+     subgrid participation; clipping belongs to the cells, as in Search. */
+  min-width: 0;
   align-items: center;
   padding: var(--size-2-3) var(--size-4-2);
   border-radius: var(--radius-m);
@@ -3557,22 +3693,6 @@ body.is-phone .views-canvas-tool .svg-icon {
   background-color: var(--background-modifier-active-hover, var(--background-modifier-hover));
 }
 
-/* Same mix `.views-kanban-card.has-value-color` uses, so a row's automatic
-   or frontmatter colour reads identically to a Kanban card's. A selected row
-   keeps its own selection tint on top rather than losing the colour, since
-   both are meant to be visible at once. */
-.views-cms-row.has-value-color {
-  background: color-mix(in srgb, var(--views-property-color) 11%, var(--background-primary));
-}
-
-.views-cms-row.has-value-color:hover {
-  background: color-mix(in srgb, var(--views-property-color) 11%, var(--background-modifier-hover));
-}
-
-.views-cms-row.has-value-color.is-selected {
-  background: color-mix(in srgb, var(--views-property-color) 16%, var(--background-modifier-active-hover, var(--background-modifier-hover)));
-}
-
 .views-cms-header {
   display: grid;
   grid-column: 1 / -1;
@@ -3580,7 +3700,7 @@ body.is-phone .views-canvas-tool .svg-icon {
   position: sticky;
   top: 0;
   z-index: 2;
-  min-width: max-content;
+  min-width: 0;
   align-items: center;
   padding: var(--size-2-3) var(--size-4-2);
   background-color: var(--background-primary);
@@ -3640,7 +3760,7 @@ body.is-phone .views-canvas-tool .svg-icon {
   justify-content: center;
 }
 
-.views-cms-row-checkbox,
+.views-cms-checkbox-cell input.views-cms-row-checkbox[type="checkbox"],
 .views-cms-header .views-cms-checkbox-cell input {
   margin: 0;
   cursor: pointer;
@@ -3776,6 +3896,13 @@ body.is-phone .views-canvas-tool .svg-icon {
 
 .views-cms-row.has-list {
   align-items: start;
+}
+
+.views-cms-prop .views-property-item,
+.views-cms-prop .views-value-chip,
+.views-cms-prop .views-property-pill {
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .views-cms-pagination {
@@ -4709,6 +4836,28 @@ body.is-phone .views-canvas-tool .svg-icon {
  .views-explore-toolbar button, .views-matrix-toolbar button { min-height: 40px; }
  .views-explore-actions button { flex: 1 0 auto; }
 }
+
+/* CMS action workbench: functional editor and review surface; theme-native. */
+.views-cms-workflow-editor { width: 100%; min-height: 280px; resize: vertical; font-family: var(--font-monospace); font-size: var(--font-small); }
+.views-cms-action-output { max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* CMS visual step builder: scoped controls, no global modal overrides. */
+.views-cms-workflow-builder [hidden] { display: none !important; }
+.views-cms-builder-toolbar, .views-cms-builder-step-header, .views-cms-builder-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.views-cms-builder-toolbar h3, .views-cms-builder-step-header h4 { margin: 0; margin-inline-end: auto; }
+.views-cms-builder-toolbar { margin-block: 14px; }
+.views-cms-builder-step { padding: 14px; margin-block: 12px; border: 1px solid var(--background-modifier-border); border-radius: 10px; }
+.views-cms-builder-step-header { padding-bottom: 10px; }
+.views-cms-builder-field { display: flex; flex-direction: column; gap: 5px; margin-block: 10px; min-width: 0; }
+.views-cms-builder-field input, .views-cms-builder-field textarea, .views-cms-builder-field select { box-sizing: border-box; width: 100%; max-width: 100%; }
+.views-cms-builder-field textarea { resize: vertical; min-height: 72px; }
+.views-cms-builder-field small { color: var(--text-muted); }
+.views-cms-builder-error, .views-cms-builder-warning { color: var(--text-error); }
+.views-cms-builder-error:empty { display: none; }
+.views-cms-builder-field [aria-invalid="true"] { border-color: var(--text-error); }
+.views-cms-builder-add { border-top: 1px solid var(--background-modifier-border); padding-block: 8px; }
+.views-cms-builder-add > label { flex: 1; }
+@media (max-width: 600px) { .views-cms-workflow-builder button, .views-cms-workflow-builder select, .views-cms-workflow-builder input { min-height: 40px; } .views-cms-builder-step { padding: 10px; } .views-cms-builder-step-header h4 { flex-basis: 100%; } }
 
 /* Native Bases note icons. The existing internal link remains untouched. */
 .bases-view[data-view-type="table"] .views-table-note-icon {

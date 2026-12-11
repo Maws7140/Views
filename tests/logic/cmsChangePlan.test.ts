@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
 	MISSING,
+	combineChangePlans,
 	planClear,
 	planCreate,
 	planListAdd,
@@ -120,4 +121,20 @@ test('summarizePlan counters describe the plan, with conflicts always zero befor
 	assert.equal(summary.willChange, 1);
 	assert.equal(summary.alreadyCorrect, 1);
 	assert.equal(summary.conflicts, 0);
+});
+
+test('combineChangePlans makes disjoint staged properties one deterministic previewable plan', () => {
+	const priority = 'note.priority' as BasesPropertyId;
+	const statusPlan = planSet([{ path: 'a.md', current: 'Draft' }], STATUS, 'Published');
+	const priorityPlan = planSet([{ path: 'a.md', current: 'Low' }], priority, 'High');
+	const combined = combineChangePlans([statusPlan, priorityPlan]);
+	assert.equal(combined.label, 'Set 2 staged changes');
+	assert.equal(combined.changes.length, 2);
+	assert.deepEqual(combined.changes.map((change) => String(change.property)), ['note.priority', 'note.status']);
+});
+
+test('combineChangePlans rejects two staged writes to the same file property', () => {
+	const first = planSet([{ path: 'a.md', current: 'Draft' }], STATUS, 'Published');
+	const second = planClear([{ path: 'a.md', current: 'Draft' }], STATUS);
+	assert.throws(() => combineChangePlans([first, second]), /both modify note.status/);
 });

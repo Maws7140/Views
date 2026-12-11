@@ -11,7 +11,7 @@ function row(path: string, values: Record<string, unknown>): CmsInspectorRow {
 		const id = /^(?:note|file|formula)\./.test(key) ? key : `note.${key}`;
 		map.set(id as BasesPropertyId, value);
 	}
-	return { path, values: map };
+	return { path, values: map, frontmatter: new Map() };
 }
 
 test('buckets distinct values with counts, most common first', () => {
@@ -69,4 +69,22 @@ test('note.* properties are writable', () => {
 test('cmsValueSeed treats a number and its string form as the same identity concern as the string itself', () => {
 	assert.equal(cmsValueSeed(3), '3');
 	assert.equal(cmsValueSeed('3'), '3');
+});
+
+test('raw frontmatter values preserve their types and a selected note outside current results counts as missing', () => {
+	const rows = [
+		row('raw.md', { priority: 3, done: false, tags: ['red', 'blue'] }),
+		row('selected-outside-current-results.md', {}),
+	];
+	const [priority, done, tags] = inspectProperties(rows, [
+		'note.priority' as BasesPropertyId,
+		'note.done' as BasesPropertyId,
+		'note.tags' as BasesPropertyId,
+	]);
+	assert.equal(priority.values[0]?.value, 3);
+	assert.equal(done.values[0]?.value, false);
+	assert.deepEqual(tags.values.map((value) => value.value).sort(), ['blue', 'red']);
+	assert.equal(priority.missing, 1);
+	assert.equal(done.missing, 1);
+	assert.equal(tags.missing, 1);
 });

@@ -4,6 +4,7 @@ import {
 	BasesView,
 	BooleanValue,
 	ListValue,
+	NullValue,
 	Notice,
 	QueryController,
 	SliderOption,
@@ -21,30 +22,21 @@ import {
 	type CmsRow,
 } from './cms/CmsRenderer';
 import {
-	automaticColorPalette,
-	colorViewOptions,
 	iconViewOptions,
 	readAppearanceConfig,
 	renderCollectionIcon,
-	resolveCardColor,
 	resolveEntryIcons,
 	type CollectionAppearanceConfig,
 } from './collection/appearance';
 import { clear, emptySelection, partition, selectAll, selectVisible, setRange, toggle, type CmsSelection } from './logic/cmsSelection';
 import {
 	MISSING,
-	planClear,
-	planCreate,
-	planListAdd,
-	planListRemove,
-	planRemove,
-	planRename,
-	planSet,
 	type ChangePlan,
 	type PlannableRenameRow,
 	type PlannableRow,
 } from './logic/cmsChangePlan';
 import type { CmsInspectorRow } from './logic/cmsInspector';
+import { CMS_ACTION_IDS, getCmsAction, type CmsActionContext, type CmsActionId } from './cms/actions';
 import {
 	deserializeHistoryBatch,
 	invertBatch,
@@ -66,6 +58,8 @@ import { RenderScheduler } from './performance/RenderScheduler';
 import { TaskNotesBridge } from './integrations/TaskNotesBridge';
 import type ViewsPlugin from './main';
 import { reportPerformance } from './performance/metrics';
+import { CmsWorkbench } from './cms/workflows/Workbench';
+import { markIconPickable, stampIconPickProperties } from './ui/iconPickTarget';
 
 /**
  * The CMS view, per `TaskNotes/Tasks/CMS View.md`: a Bases view that turns
@@ -85,10 +79,6 @@ import { reportPerformance } from './performance/metrics';
  * every data update.
  */
 export const CmsViewType = 'views-cms';
-
-/** Same threshold `SearchView` uses: above this many rows, pagination turns
- * itself on unless the user has explicitly set it either way. */
-const LARGE_RESULT_THRESHOLD = 200;
 
 export class CmsView extends BasesView {
 	type = CmsViewType;
@@ -120,11 +110,12 @@ export class CmsView extends BasesView {
 		this.renderer = new CmsRenderer(this.containerEl, {
 			open: (path, newLeaf) => this.openPath(path, newLeaf),
 			menu: (path, anchor) => this.openMenu(path, anchor),
-			renderIcon: (containerEl, icons) => this.renderIcon(containerEl, icons),
+			renderIcon: (containerEl, icons, path) => this.renderIcon(containerEl, icons, path),
 			renderProperties: (containerEl, path) => this.renderProperties(containerEl, path),
 			onToggleRow: (path, index, visiblePaths, shiftKey) => this.handleToggleRow(path, index, visiblePaths, shiftKey),
 			onToggleAllOnPage: (checked, visiblePaths) => this.handleToggleAllOnPage(checked, visiblePaths),
 			onOpenProperties: () => this.openProperties(),
+			onOpenActions: () => new CmsWorkbench(this.app, this.plugin.cmsWorkflows, this.config, [...this.selection], () => this.onDataUpdated()).open(),
 			onClearSelection: () => this.setSelection(clear()),
 			onSelectAllMatching: () => this.setSelection(selectAll(this.allMatchingPaths)),
 			onOpenHistory: () => this.openHistory(),
@@ -158,20 +149,6 @@ export class CmsView extends BasesView {
 						default: 'comfortable',
 						options: { comfortable: 'Comfortable', compact: 'Compact' },
 					},
-					{
-						// Below this many notes, an action can apply directly; at or
-						// above it, the preview is forced open regardless. Preview is
-						// still always one click away either way; this only decides
-						// when it is the only path.
-						displayName: 'Always preview above',
-						type: 'slider',
-						key: 'confirmThreshold',
-						default: 25,
-						min: 1,
-						max: 500,
-						step: 1,
-						instant: false,
-					} as SliderOption,
 				],
 			},
 			{
@@ -197,7 +174,6 @@ export class CmsView extends BasesView {
 					} as SliderOption & { shouldHide(config: { get(key: string): unknown }): boolean },
 				],
 			},
-			colorViewOptions('Row colors'),
 			iconViewOptions(),
 		];
 	}
@@ -255,12 +231,9 @@ export class CmsView extends BasesView {
 		}
 
 		const rowCount = this.allMatchingPaths.length;
-		const paginateOption = this.config.get('paginate');
-		// As `SearchView.buildModel` documents: a declared option default is
-		// not materialized by Bases, so `undefined` reliably means "the user
-		// never touched this."
-		const auto = paginateOption === undefined && rowCount > LARGE_RESULT_THRESHOLD;
-		const paginate = paginateOption === true || auto;
+		// Match native Bases navigation semantics: never introduce pages merely
+		// because the result grew. The existing view option is the sole opt-in.
+		const paginate = this.config.get('paginate') === true;
 		const density = this.stringConfig('density', 'comfortable') === 'compact' ? 'compact' : 'comfortable';
 
 		const columnSize = this.widthMap('columnSize');
@@ -279,7 +252,6 @@ export class CmsView extends BasesView {
 			titleColumnWidth: columnSize[this.titleProp as string] ?? null,
 			density,
 			pageSize: paginate ? this.numberOption('pageSize', 50, 1, 500) : 0,
-			autoPaginated: auto,
 			emptyNotice: 'This base returned no notes.',
 			selectedOnPage: inResults.length,
 			totalOnPage: rowCount,
@@ -307,17 +279,12 @@ export class CmsView extends BasesView {
 	}
 
 	private buildRow(entry: BasesEntry, appearance: CollectionAppearanceConfig): CmsRow {
-		const title = this.rowTitle(entry);
-		const path = entry.file.path;
-		const palette = automaticColorPalette(appearance);
-		const color = resolveCardColor(entry, appearance, title, this.app, palette, this.colors ?? undefined) ?? undefined;
 		return {
-			path,
+			path: entry.file.path,
 			key: '',
-			title,
+			title: this.rowTitle(entry),
 			icons: resolveEntryIcons(this.app, entry, appearance),
-			selected: this.selection.has(path),
-			color,
+			selected: this.selection.has(entry.file.path),
 		};
 	}
 
@@ -343,8 +310,15 @@ export class CmsView extends BasesView {
 		let hasList = false;
 		for (const property of this.displayColumns) {
 			const valueEl = rowEl.createDiv({ cls: 'views-cms-prop' });
-			const value = this.safeValue(entry, property);
-			if (value === null || value === undefined) continue;
+			let value = this.safeValue(entry, property);
+			if (value === null || value === undefined || value instanceof NullValue) {
+				// Unset checkbox properties still need an editable off control.
+				// Rendering this default must not materialize it in frontmatter.
+				const manager = (this.app as unknown as { metadataTypeManager?: { properties?: Record<string, { widget?: string }> } }).metadataTypeManager;
+				const type = property.startsWith('note.') ? manager?.properties?.[property.slice(5).toLowerCase()]?.widget : undefined;
+				if (type !== 'checkbox') continue;
+				value = new BooleanValue(false);
+			}
 			const isBoolean = value instanceof BooleanValue;
 			if (!isBoolean && !value.toString().trim()) continue;
 			if (value instanceof ListValue) hasList = true;
@@ -364,7 +338,8 @@ export class CmsView extends BasesView {
 		return hasList;
 	}
 
-	private renderIcon(containerEl: HTMLElement, icons: string[]): void {
+	private renderIcon(containerEl: HTMLElement, icons: string[], path: string): void {
+		markIconPickable(containerEl, path);
 		renderCollectionIcon(containerEl, icons, this.app);
 	}
 
@@ -400,57 +375,76 @@ export class CmsView extends BasesView {
 	private setSelection(next: CmsSelection, resetAnchor = true): void {
 		this.selection = next;
 		if (resetAnchor) this.rangeAnchorPath = null;
-		this.renderer.update(this.buildModel(readAppearanceConfig(this.config)));
+		const appearance = readAppearanceConfig(this.config);
+		stampIconPickProperties(this.containerEl, appearance);
+		this.renderer.update(this.buildModel(appearance));
 	}
 
 	private openProperties(): void {
 		if (this.selection.size === 0) return;
-		const rows: CmsInspectorRow[] = [];
-		for (const path of this.selection) {
-			const entry = this.entriesByPath.get(path);
-			if (!entry) continue;
-			const values = new Map<BasesPropertyId, unknown>();
-			for (const property of this.displayColumns) values.set(property, this.safeValue(entry, property)?.toString() ?? null);
-			rows.push({ path, values });
-		}
+		const { rows, skipped } = this.resolveInspectorRows();
 		const deps: CmsPropertyPanelDeps = {
 			properties: this.displayColumns,
-			displayName: (property) => this.config.getDisplayName(property),
 			rows,
+			unavailable: skipped,
 			selectedCount: this.selection.size,
-			planSet: (property, value) => this.planFor(property, (rows) => planSet(rows, property, parsePlainValue(value))),
-			planCreate: (property, value) => this.planFor(property, (rows) => planCreate(rows, property, parsePlainValue(value))),
-			planRemove: (property) => this.planFor(property, (rows) => planRemove(rows, property)),
-			planClear: (property) => this.planFor(property, (rows) => planClear(rows, property)),
-			planRename: (property, toProperty) => this.planRenameFor(property, normalizePropertyId(toProperty)),
-			planListAdd: (property, value) => this.planFor(property, (rows) => planListAdd(rows, property, parsePlainValue(value))),
-			planListRemove: (property, value) => this.planFor(property, (rows) => planListRemove(rows, property, parsePlainValue(value))),
 			onPlan: (plan) => this.openPreview(plan),
 		};
 		new CmsPropertyPanel(this.app, deps).open();
 	}
 
 	/**
-	 * Every property action follows the same shape: resolve a `TFile` per
-	 * selected path (never a cached `BasesEntry`, per the plan's rule that
-	 * an action must survive a note dropping out of the current results),
-	 * read the property's raw frontmatter value, hand the rows to whichever
-	 * pure planner the caller names, and fold in the vault-level skips
-	 * (file gone, not markdown) the planner itself has no way to know about.
+	 * The registry is the only route from a property control to a plan. It
+	 * deliberately cannot call the applier, preserving the CMS safety rule
+	 * that every mutation is previewed before `runApply` can reach it.
 	 */
-	private planFor(property: BasesPropertyId, plan: (rows: PlannableRow[]) => ChangePlan): ChangePlan {
-		const { rows, skipped } = this.resolvePlannableRows(property);
-		const result = plan(rows);
-		return { ...result, skipped: [...result.skipped, ...skipped] };
+	private planAction(
+		id: CmsActionId,
+		property: BasesPropertyId,
+		value?: unknown,
+		targetProperty?: string,
+		parseTextValue = false,
+	): ChangePlan {
+		const action = getCmsAction(id);
+		let rows: PlannableRow[];
+		let renameRows: PlannableRenameRow[] | undefined;
+		let skipped: { path: string; reason: string }[];
+		if (id === CMS_ACTION_IDS.rename) {
+			const resolved = this.resolveRenameRows(property, normalizePropertyId(targetProperty ?? ''));
+			rows = resolved.rows;
+			renameRows = resolved.renameRows;
+			skipped = resolved.skipped;
+		} else {
+			const resolved = this.resolvePlannableRows(property);
+			rows = resolved.rows;
+			skipped = resolved.skipped;
+		}
+		const context: CmsActionContext = {
+			property,
+			value: parseTextValue && typeof value === 'string' ? parsePlainValue(value) : value,
+			targetProperty: targetProperty === undefined ? undefined : normalizePropertyId(targetProperty),
+			rows,
+			renameRows,
+			skipped,
+		};
+		return action.plan(context);
 	}
 
-	private planRenameFor(fromProperty: BasesPropertyId, toProperty: BasesPropertyId): ChangePlan {
+	private resolveRenameRows(fromProperty: BasesPropertyId, toProperty: BasesPropertyId): {
+		rows: PlannableRow[];
+		renameRows: PlannableRenameRow[];
+		skipped: { path: string; reason: string }[];
+	} {
 		const rows: PlannableRenameRow[] = [];
 		const skipped: { path: string; reason: string }[] = [];
 		for (const path of this.selection) {
 			const file = this.fileForPath(path);
 			if (!file) {
 				skipped.push({ path, reason: 'The file could not be found.' });
+				continue;
+			}
+			if (file.extension !== 'md') {
+				skipped.push({ path, reason: 'Only markdown notes can be edited.' });
 				continue;
 			}
 			const current = readRawFrontmatter(this.app, file, fromProperty);
@@ -461,8 +455,51 @@ export class CmsView extends BasesView {
 				currentTarget: currentTarget === undefined ? MISSING : currentTarget,
 			});
 		}
-		const result = planRename(rows, fromProperty, toProperty);
-		return { ...result, skipped: [...result.skipped, ...skipped] };
+		return { rows, renameRows: rows, skipped };
+	}
+
+	/** Resolves an inspector row for every selected path. Unlike renderer rows,
+	 * these values cannot depend on the current Base query: a selected note may
+	 * have dropped out of it. Note properties are always raw frontmatter so
+	 * lists, booleans, numbers, null, and a missing key retain their identity. */
+	private resolveInspectorRows(): { rows: CmsInspectorRow[]; skipped: { path: string; reason: string }[] } {
+		const rows: CmsInspectorRow[] = [];
+		const skipped: { path: string; reason: string }[] = [];
+		for (const path of this.selection) {
+			const values = new Map<BasesPropertyId, unknown>();
+			const frontmatter = new Map<string, unknown>();
+			const file = this.fileForPath(path);
+			if (!file) {
+				skipped.push({ path, reason: 'The file could not be found.' });
+				rows.push({ path, values, frontmatter, available: false });
+				continue;
+			}
+			if (file.extension !== 'md') {
+				skipped.push({ path, reason: 'Only markdown notes can be inspected.' });
+				rows.push({ path, values, frontmatter, available: false });
+				continue;
+			}
+			const cached = this.app.metadataCache.getFileCache(file)?.frontmatter;
+			if (cached) {
+				for (const [key, value] of Object.entries(cached)) {
+					if (key !== 'position') frontmatter.set(key, value);
+				}
+			}
+			for (const property of this.displayColumns) {
+				values.set(property, this.readInspectorValue(file, property));
+			}
+			rows.push({ path, values, frontmatter, available: true });
+		}
+		return { rows, skipped };
+	}
+
+	private readInspectorValue(file: TFile, property: BasesPropertyId): unknown {
+		if (property.startsWith('note.')) return readRawFrontmatter(this.app, file, property);
+		if (property === 'file.name') return file.basename;
+		if (property === 'file.path') return file.path;
+		if (property === 'file.folder') return file.parent?.path ?? '';
+		if (property === 'file.ext') return file.extension;
+		return undefined;
 	}
 
 	/** Resolves every selected path to a live file and its current raw value

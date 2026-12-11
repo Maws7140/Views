@@ -117,7 +117,7 @@ export interface CmsColumnWidthChange {
 export interface CmsCallbacks {
 	open(path: string, newLeaf: boolean): void;
 	menu(path: string, anchor: HTMLElement): void;
-	renderIcon(containerEl: HTMLElement, icons: string[]): void;
+	renderIcon(containerEl: HTMLElement, icons: string[], path: string): void;
 	/** Same contract as `SearchCallbacks.renderProperties`: paints the row's
 	 * property cells and reports whether any of them is a list value, so the
 	 * row can be marked without a `:has()` selector. */
@@ -375,7 +375,7 @@ export class CmsRenderer {
 		checkboxEl.checked = row.selected;
 
 		const titleCell = rowEl.createDiv({ cls: 'views-cms-title-cell' });
-		if (row.icons.length) this.callbacks.renderIcon(titleCell.createSpan({ cls: 'views-cms-icon' }), row.icons);
+		if (row.icons.length) this.callbacks.renderIcon(titleCell.createSpan({ cls: 'views-cms-icon' }), row.icons, row.path);
 		titleCell.createSpan({ cls: 'views-cms-title', text: row.title });
 
 		const hasList = this.callbacks.renderProperties(rowEl, row.path);

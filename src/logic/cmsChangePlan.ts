@@ -43,6 +43,51 @@ export interface ChangePlan {
 	skipped: { path: string; reason: string }[];
 }
 
+/**
+ * Combines independently staged property plans into the one plan the preview
+ * and applier understand. Staging is deliberately more restrictive than the
+ * applier: two writes to the same path and property would make the second
+ * write compare against a value the first write has already changed, so it
+ * must be rejected before a preview is ever opened rather than relying on
+ * map insertion order to choose a winner.
+ *
+ * Callers normally prevent that collision while staging. Throwing here keeps
+ * the invariant true even if a future action provider bypasses the panel.
+ * Sorting makes a preview and its history entry stable regardless of the
+ * order in which the user opened property sections.
+ */
+export function combineChangePlans(plans: readonly ChangePlan[], label?: string): ChangePlan {
+	const changes: PropertyChange[] = [];
+	const seenChanges = new Set<string>();
+	const unchanged = new Set<string>();
+	const skipped = new Map<string, { path: string; reason: string }>();
+
+	for (const plan of plans) {
+		for (const change of plan.changes) {
+			const key = `${change.path}\u0000${change.property}`;
+			if (seenChanges.has(key)) {
+				throw new Error(`Staged CMS changes both modify ${change.property} in ${change.path}.`);
+			}
+			seenChanges.add(key);
+			changes.push(change);
+		}
+		for (const path of plan.unchanged) unchanged.add(path);
+		for (const entry of plan.skipped) skipped.set(`${entry.path}\u0000${entry.reason}`, entry);
+	}
+
+	changes.sort((a, b) => (
+		a.path.localeCompare(b.path)
+		|| String(a.property).localeCompare(String(b.property))
+		|| a.kind.localeCompare(b.kind)
+	));
+	return {
+		label: label ?? `Set ${plans.length} staged change${plans.length === 1 ? '' : 's'}`,
+		changes,
+		unchanged: [...unchanged].sort((a, b) => a.localeCompare(b)),
+		skipped: [...skipped.values()].sort((a, b) => a.path.localeCompare(b.path) || a.reason.localeCompare(b.reason)),
+	};
+}
+
 export interface PlanSummary {
 	notes: number;
 	willChange: number;
