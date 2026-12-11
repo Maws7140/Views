@@ -4500,6 +4500,31 @@ body.is-phone .views-canvas-tool .svg-icon {
 .views-chart-data th:first-child, .views-chart-data td:first-child { text-align: left; }
 .views-chart-data .views-chart-category { background: transparent; box-shadow: none; color: var(--text-normal); border-left: 4px solid var(--chart-color); border-radius: 0; height: auto; white-space: normal; text-align: left; padding: 3px 8px; }
 .views-chart-note { display: block; padding: 8px; }
+/* Navigator: sidebar-inspired sections, intentionally inside a Bases view. */
+.views-nav-host { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; color: var(--text-normal); }
+.views-nav-toolbar { display: flex; gap: 8px; padding: 12px; flex: 0 0 auto; }
+.views-nav-toolbar input { min-width: 0; flex: 1; }
+.views-nav-toolbar button { padding: 6px 8px; }
+.views-nav-sections { flex: 1; min-height: 0; overflow: auto; padding: 0 10px 18px; }
+.views-nav-section { margin: 14px 0 22px; }
+.views-nav-heading { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 6px; font-size: var(--font-ui-smaller); font-weight: 500; color: var(--text-muted); background: transparent !important; box-shadow: none !important; text-align: left; }
+.views-nav-heading:hover { color: var(--text-normal); }
+.views-nav-chevron { display: flex; }
+.views-nav-chevron svg { width: 12px; height: 12px; }
+.views-nav-count { margin-left: auto; font-variant-numeric: tabular-nums; }
+.views-nav-row { display: flex; align-items: center; gap: 9px; padding: 6px 9px; min-height: 34px; border-radius: var(--radius-s); cursor: pointer; }
+.views-nav-row:hover, .views-nav-row.is-active { background: var(--background-modifier-hover); }
+.views-nav-row:focus-visible, .views-nav-heading:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: -2px; }
+.views-nav-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--font-ui-small); }
+.views-nav-icon { display: flex; align-items: center; justify-content: center; flex: 0 0 20px; width: 20px; height: 20px; color: var(--text-muted); }
+.views-nav-icon svg, .views-nav-icon img { width: 18px; height: 18px; }
+.views-nav-row .views-nav-pin { flex: 0 0 auto; opacity: 0; background: transparent; box-shadow: none; padding: 3px; height: 24px; color: var(--text-muted); }
+.views-nav-pin svg { width: 14px; height: 14px; }
+.views-nav-row:hover .views-nav-pin, .views-nav-row:focus-within .views-nav-pin, .views-nav-pin[aria-pressed="true"] { opacity: 1; }
+.views-nav-empty { color: var(--text-faint); font-size: var(--font-ui-small); padding: 8px 24px; }
+.views-nav-host.is-compact .views-nav-row { padding-top: 3px; padding-bottom: 3px; min-height: 28px; }
+.views-nav-section-editor { padding: 12px; margin: 12px 0; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); }
+@media (hover: none) { .views-nav-row .views-nav-pin { opacity: 1; } }
 @media (max-width: 480px) { .views-chart-host { padding: 10px; } .views-chart-data td, .views-chart-data th { padding: 6px; } }
 /* Native Bases note icons. The existing internal link remains untouched. */
 .bases-view[data-view-type="table"] .views-table-note-icon {
