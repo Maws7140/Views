@@ -1829,6 +1829,20 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Scalar cells own layout only, just like list cells. The inner item owns
+   pill geometry: never stretch its background across the column or align it
+   as an inline text baseline while neighboring list pills use flex layout. */
+.views-property-value.is-text,
+.views-property-value.is-number {
+  display: flex;
+  align-items: center;
+}
+
+.views-property-value.is-text > .views-property-item,
+.views-property-value.is-number > .views-property-item {
+  flex: 0 1 auto;
+}
+
 .views-property-checkbox {
   display: inline-flex;
   align-items: center;
@@ -1844,6 +1858,61 @@
 
 .views-property-checkbox input[type="checkbox"]:disabled {
   cursor: not-allowed;
+}
+
+/* Boolean properties are switches, not selection controls. Keep the real
+   checkbox focusable and operable, and paint the track from its checked state. */
+.views-cms-prop.is-boolean .views-property-checkbox {
+  position: relative;
+}
+
+.views-cms-prop.is-boolean .views-property-checkbox input[type="checkbox"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+}
+
+.views-cms-prop.is-boolean .views-property-toggle {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 30px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--background-modifier-border-hover, var(--background-modifier-border));
+  transition: background-color 120ms ease;
+}
+
+.views-cms-prop.is-boolean .views-property-toggle::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--background-primary);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+  transition: transform 120ms ease;
+}
+
+.views-cms-prop.is-boolean .views-property-checkbox input:checked + .views-property-toggle {
+  background: var(--interactive-accent);
+}
+
+.views-cms-prop.is-boolean .views-property-checkbox input:checked + .views-property-toggle::after {
+  transform: translateX(14px);
+}
+
+.views-cms-prop.is-boolean .views-property-checkbox input:focus-visible + .views-property-toggle {
+  outline: 2px solid var(--background-modifier-border-focus, var(--interactive-accent));
+  outline-offset: 2px;
+}
+
+.views-cms-prop.is-boolean .views-property-checkbox input:disabled + .views-property-toggle {
+  opacity: 0.55;
 }
 
 .views-property-value.is-list {
@@ -1875,25 +1944,10 @@
    that wears the class without a colour is the Kanban lane chip, which is a
    heading rather than a value and carries its own neutral surface. */
 
-/* Two element types already come out of Obsidian wearing a finished pill, and
-   both are excluded here so we never restyle them:
-
-   - `.tag`, drawn by `a.tag`
-   - `.multi-select-pill`, Obsidian's own editable-value pill
-
-   This rule is for the values that arrive with no pill of their own, a scalar
-   or a linked value in a table cell, and **a tag is what it reproduces**, from
-   the `--tag-*` variables, declaration for declaration. `a.tag` states:
-   background-color, border, border-radius, corner-shape, color, font-size,
-   font-weight, text-decoration, padding, line-height 1. Colour and background
-   are omitted here because the pill only ever exists to carry a value colour,
-   which `.has-value-color` supplies; everything else is geometry and is copied.
-
-   The reference is `Misc/proper tags screenshot`: a coloured pill, the value's
-   colour behind it and a light tint of the same hue for the text. No font-size
-   is declared, so a chip is the size of the value it replaced and of the pills
-   in that screenshot. `--tag-*` and `--pill-*` are the same numbers anyway;
-   Obsidian defines each `--pill-*` as its `--tag-*` counterpart. */
+/* Scalar/list values share the native metadata pill's line box. Tags and
+   native multi-select controls retain their own markup and editing controls.
+   Tag geometry is not interchangeable with metadata pills: themes override
+   native pill padding/radius locally, and metadata uses line-height-tight. */
 .views-property-pill:not(.tag):not(.multi-select-pill) {
   display: inline-flex;
   box-sizing: border-box;
@@ -1904,18 +1958,32 @@
   height: auto;
   min-height: 0;
   margin: 0;
-  padding: var(--tag-padding-y) var(--tag-padding-x);
+  padding: 0 var(--tag-padding-x);
   overflow: hidden;
-  border: var(--tag-border-width) solid var(--tag-border-color);
-  border-radius: var(--tag-radius);
-  corner-shape: var(--tag-corner-shape);
-  font-weight: var(--tag-weight);
-  line-height: 1;
-  text-decoration: var(--tag-decoration);
+  border: 0;
+  border-radius: 1em;
+  font-weight: var(--pill-weight);
+  line-height: var(--line-height-tight);
+  text-decoration: none;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+/* Color the existing native editor rather than wrapping/moving its children.
+   Long text stays readable and editable; focus does not rebuild the editor. */
+.metadata-property-value > .metadata-input-longtext.views-property-pill {
+  display: block;
+  flex: 0 1 auto;
+  margin-inline-start: var(--size-4-2);
+  width: fit-content;
+  min-width: 1ch;
+  max-width: calc(100% - var(--size-4-2));
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.metadata-property-value > .metadata-input-longtext.views-property-pill:focus {
+  overflow: visible;
+}
 .views-property-pill.is-tag {
   color: var(--text-normal);
 }
@@ -2570,7 +2638,7 @@ body.is-phone .views-canvas-tool .svg-icon {
   height: 20px;
   border-radius: var(--radius-s);
   background-color: var(--views-swatch-color);
-  cursor: default;
+  cursor: pointer;
 }
 
 /* Heatmap

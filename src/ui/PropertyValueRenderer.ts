@@ -113,8 +113,9 @@ function isScalarValue(value: Value): boolean {
  * the plugin renders itself.
  */
 function renderValueChip(container: HTMLElement, value: Value, context: PropertyValueRenderContext): void {
-	const chipEl = container.createSpan({ cls: 'views-value-chip', text: value.toString() });
-	applyPropertyValuePill(chipEl, value, context.valueColorPalette, context.valueColors, context.property, context.property, context.valueColorOverrides);
+	// Use the same inner element and color path as a list value. Separate scalar
+	// markup let its typography and baseline diverge from the other pills.
+	renderPill(container, value, context, false);
 }
 
 function renderList(container: HTMLElement, value: ListValue, context: PropertyValueRenderContext): void {
@@ -138,6 +139,11 @@ function renderPill(
 		value.renderTo(itemEl, context.app.renderContext);
 	} else {
 		itemEl.setText(value.toString());
+	}
+	if (!isRichValue(value)) {
+		itemEl.dataset.viewsProperty = context.property;
+		itemEl.dataset.viewsValue = JSON.stringify(value instanceof NumberValue ? Number(value.toString()) : value.toString());
+		itemEl.dataset.viewsKind = tag || value instanceof TagValue ? 'tag' : 'value';
 	}
 }
 
@@ -237,6 +243,10 @@ function renderBoolean(
 	});
 	input.checked = checked;
 	input.disabled = !context.onBooleanChange;
+	// The native checkbox remains the focusable/control element. This sibling
+	// supplies a stable switch surface in custom Bases views, where Obsidian's
+	// ordinary checkbox styling otherwise makes a boolean look like row select.
+	label.createSpan({ cls: 'views-property-toggle', attr: { 'aria-hidden': 'true' } });
 	label.createSpan({ cls: 'views-property-value-text', text: checked ? 'Yes' : 'No' });
 	input.addEventListener('change', () => {
 		if (!context.onBooleanChange) return;
