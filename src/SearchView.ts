@@ -44,6 +44,7 @@ import { writeBooleanProperty } from './ui/writeBooleanProperty';
 import { RenderScheduler } from './performance/RenderScheduler';
 import { reportPerformance } from './performance/metrics';
 import type ViewsPlugin from './main';
+import { markIconPickable, stampIconPickProperties } from './ui/iconPickTarget';
 
 // This view was called Raycast before it was renamed to Search, and its wire
 // value was 'more-bases-raycast' before the 2026-08 rename to Views. The
@@ -160,7 +161,10 @@ export class SearchView extends BasesView {
 			menu: (path, anchor) => this.openMenu(path, anchor),
 			present: (path) => this.presentRow(path),
 			renderPropertyCell: (cellEl, path, columnIndex) => this.renderPropertyCell(cellEl, path, columnIndex),
-			renderIcon: (containerEl, icons) => renderCollectionIcon(containerEl, icons, this.app),
+			renderIcon: (containerEl, icons, path) => {
+				markIconPickable(containerEl, path);
+				renderCollectionIcon(containerEl, icons, this.app);
+			},
 			onVisibleRowsChange: (paths) => this.handleVisibleRowsChange(paths),
 			onColumnWidthChange: (change) => this.persistColumnWidth(change),
 			onColumnOrderChange: (fromIndex, toBoundary) => this.persistColumnOrder(fromIndex, toBoundary),
@@ -432,6 +436,7 @@ export class SearchView extends BasesView {
 		// Read once for the whole model: every row asks the same resolver the
 		// same configuration question.
 		const appearance = readAppearanceConfig(this.config);
+		stampIconPickProperties(this.containerEl, appearance);
 		this.projectionTitleProp = titleProp;
 		this.projectionSubtitle = subtitle;
 		this.projectionAppearance = appearance;
@@ -594,7 +599,7 @@ export class SearchView extends BasesView {
 	private presentRow(path: string): SearchRowPresentation {
 		const entry = this.entriesByPath.get(path);
 		if (!entry) return { title: path, subtitle: '', icons: [] };
-		const signature = JSON.stringify([this.projectionTitleProp, this.projectionSubtitle, this.config.get('iconProperty')]);
+		const signature = JSON.stringify([this.projectionTitleProp, this.projectionSubtitle, this.config.get('iconProperty'), this.config.get('iconColorProperty')]);
 		const cached = this.presentationCache.get(path);
 		if (cached && cached.mtime === entry.file.stat.mtime && cached.signature === signature) return cached;
 		const title = (this.projectionTitleProp ? this.safeValue(entry, this.projectionTitleProp)?.toString().trim() : '') || entry.file.basename;
