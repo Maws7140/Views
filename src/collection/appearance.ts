@@ -5,12 +5,14 @@ import {
 	BasesViewConfig,
 	EventRef,
 	TFolder,
+	TFile,
 	ViewOption,
 	getIcon,
 	setIcon,
 } from 'obsidian';
 import { ColorAssigner, ColorPackId, isCssColor, normalizeColor, resolveColorPalette, stableColor } from '../table-colors/palettes';
 import { buildIconChain, type FolderIconCandidate } from '../logic/iconChain';
+import { isIconColorDirective, parseImageIcon, readableOn, splitIconChain, withIconColor, type ImageIconTarget } from '../logic/iconStyle';
 import { readRawFrontmatter } from '../ui/writeProperty';
 
 export type CollectionColorMode = 'none' | 'property' | 'automatic' | 'property-auto';
@@ -26,6 +28,8 @@ export interface CollectionAppearanceConfig {
 	customColors: string[];
 	showIcons: boolean;
 	iconProperty: BasesPropertyId | null;
+	/** Note property holding a hex color painted behind the icon only. */
+	iconColorProperty: BasesPropertyId | null;
 	folderIconSource: FolderIconSource;
 	folderIconRules: Map<string, string>;
 	inheritFolderIcons: boolean;
@@ -76,6 +80,7 @@ export interface ExternalIconDescriptor {
 /** What a raw icon string turns out to be, decided once in `classifyIconSpec`. */
 export type IconSpec =
 	| { kind: 'emoji'; text: string }
+	| { kind: 'image'; target: ImageIconTarget }
 	| { kind: 'lucide'; name: string }
 	| { kind: 'font'; descriptor: ExternalIconDescriptor };
 
@@ -250,7 +255,14 @@ export function iconViewOptions(
 				key: 'iconProperty',
 				displayName: 'Frontmatter icon property',
 				default: 'note.icon',
-				placeholder: 'Emoji or Lucide icon name',
+				placeholder: 'Emoji, Lucide name or image',
+			},
+			{
+				type: 'property',
+				key: 'iconColorProperty',
+				displayName: 'Icon background color property',
+				default: 'note.iconColor',
+				placeholder: 'Hex color, fills only the icon',
 			},
 			{
 				type: 'dropdown',
@@ -301,6 +313,7 @@ export function readAppearanceConfig(config: BasesViewConfig): CollectionAppeara
 		showIcons: config.get('showIcons') !== false,
 		iconProperty: config.getAsPropertyId('iconProperty')
 			?? (folderIconSource === 'notebook-navigator' ? null : ('note.icon' as BasesPropertyId)),
+		iconColorProperty: config.getAsPropertyId('iconColorProperty') ?? ('note.iconColor' as BasesPropertyId),
 		folderIconSource,
 		folderIconRules: parseFolderIconRules(config.get('folderIconRules')),
 		inheritFolderIcons: config.get('inheritFolderIcons') !== false,
@@ -383,17 +396,30 @@ export function resolveEntryIcons(
 	entry: BasesEntry,
 	config: CollectionAppearanceConfig,
 ): string[] {
+	return resolveFileIcons(app, entry.file, config, (property) => scalarValue(entry, property));
+}
+
+/** Native tables have a file, not a public BasesEntry. Keep the same fallback chain. */
+export function resolveFileIcons(
+	app: App,
+	file: TFile,
+	config: CollectionAppearanceConfig,
+	valueFor: (property: BasesPropertyId) => string = (property) => {
+		const value = readRawFrontmatter(app, file, property);
+		return typeof value === 'string' ? value.trim() : '';
+	},
+): string[] {
 	if (!config.showIcons) return [];
 	const useNotebookNavigator = config.folderIconSource === 'notebook-navigator';
 	const notebookNavigator = useNotebookNavigator ? getNotebookNavigatorApi(app) : null;
-	const noteFolder = entry.file.parent;
+	const noteFolder = file.parent;
 
 	let notebookFrontmatterIcon: string | null = null;
 	if (notebookNavigator) {
 		const field = notebookNavigatorFrontmatterIconFields.get(notebookNavigator);
 		if (field) {
 			const property = (field.startsWith('note.') ? field : `note.${field}`) as BasesPropertyId;
-			notebookFrontmatterIcon = scalarValue(entry, property);
+			notebookFrontmatterIcon = valueFor(property);
 		}
 	}
 
@@ -412,11 +438,11 @@ export function resolveEntryIcons(
 			settingsIcon: folderIcons?.[folder.path || '/'] ?? null,
 		}));
 
-	return buildIconChain({
-		noteIcon: config.iconProperty ? scalarValue(entry, config.iconProperty) : '',
+	const chain = buildIconChain({
+		noteIcon: config.iconProperty ? valueFor(config.iconProperty) : '',
 		notebookFrontmatterIcon,
 		notebookFileIcon: notebookNavigator
-			? notebookNavigatorFileIcons.get(notebookNavigator)?.[entry.file.path] ?? null
+			? notebookNavigatorFileIcons.get(notebookNavigator)?.[file.path] ?? null
 			: null,
 		folders,
 		rules: config.folderIconRules,
@@ -427,6 +453,7 @@ export function resolveEntryIcons(
 		defaultIcon: defaultFolderIcon(noteFolder),
 		folderSource: config.folderIconSource,
 	});
+	return config.iconColorProperty ? withIconColor(chain, valueFor(config.iconColorProperty)) : chain;
 }
 
 function folderMetadataIcon(api: NotebookNavigatorApi | null, folder: TFolder): string | null {
@@ -444,8 +471,14 @@ export function renderCollectionIcon(container: HTMLElement, rawIcons: string[],
 }
 
 async function renderFirstAvailableIcon(container: HTMLElement, rawIcons: string[], app: App): Promise<void> {
-	for (const rawIcon of rawIcons) {
-		if (!container.isConnected) return;
+	const { icons, color } = splitIconChain(rawIcons);
+	applyIconBackdrop(container, color);
+	// CMS and Search build each row before attaching it, so a container that
+	// is not on the page yet is normal on the first pass. Only a container
+	// that went away while an icon pack was loading is abandoned.
+	let waited = false;
+	for (const rawIcon of icons) {
+		if (waited && !container.isConnected) return;
 		const spec = classifyIconSpec(rawIcon);
 		if (!spec) continue;
 		if (spec.kind === 'emoji') {
@@ -453,14 +486,81 @@ async function renderFirstAvailableIcon(container: HTMLElement, rawIcons: string
 			container.addClass('is-emoji');
 			return;
 		}
+		if (spec.kind === 'image') {
+			const src = resolveImageIconSource(app, spec.target);
+			if (!src) continue;
+			renderImageIcon(container, src);
+			return;
+		}
 		if (spec.kind === 'lucide') {
 			setIcon(container, spec.name);
 			return;
 		}
+		waited = true;
 		if (await renderExternalIcon(container, spec.descriptor, app)) return;
 	}
-	if (!container.isConnected) return;
+	if (waited && !container.isConnected) return;
 	setIcon(container, 'folder-closed');
+}
+
+/**
+ * Paints a color behind the icon box only. Inline so it beats each view's own
+ * icon color rule (card color, muted text) without touching the card, row or
+ * bar that holds the icon. Cleared when a later paint has no color, since a
+ * caller may reuse the container.
+ */
+function applyIconBackdrop(container: HTMLElement, color: string | null): void {
+	container.removeClass('is-image', 'is-emoji', 'views-icon-has-backdrop');
+	if (!color) {
+		if (container.dataset.viewsIconBackdrop) {
+			container.style.removeProperty('background-color');
+			container.style.removeProperty('color');
+			container.style.removeProperty('--views-icon-backdrop');
+			delete container.dataset.viewsIconBackdrop;
+		}
+		return;
+	}
+	container.addClass('views-icon-has-backdrop');
+	container.dataset.viewsIconBackdrop = color;
+	container.style.setProperty('--views-icon-backdrop', color);
+	container.style.backgroundColor = color;
+	container.style.color = readableOn(color);
+}
+
+/** A URL the DOM and a canvas can load, or null when a vault image is missing. */
+export function resolveImageIconSource(app: App, target: ImageIconTarget): string | null {
+	if (target.source === 'url') return target.url;
+	const file = app.metadataCache.getFirstLinkpathDest(target.linkpath, '')
+		?? app.vault.getFileByPath(target.linkpath);
+	return file instanceof TFile ? app.vault.getResourcePath(file) : null;
+}
+
+/**
+ * An image wrapped in an SVG the size of a Lucide icon, so every container's
+ * existing `svg` sizing rule fits it without per-view CSS.
+ */
+function renderImageIcon(container: HTMLElement, src: string): void {
+	const ns = 'http://www.w3.org/2000/svg';
+	container.empty();
+	container.addClass('is-image');
+	const svg = container.ownerDocument.createElementNS(ns, 'svg');
+	svg.setAttribute('class', 'svg-icon views-icon-image');
+	svg.setAttribute('viewBox', '0 0 24 24');
+	svg.setAttribute('width', '24');
+	svg.setAttribute('height', '24');
+	svg.setAttribute('aria-hidden', 'true');
+	const image = container.ownerDocument.createElementNS(ns, 'image');
+	image.setAttribute('href', src);
+	image.setAttribute('width', '24');
+	image.setAttribute('height', '24');
+	image.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+	image.addEventListener('error', () => {
+		if (!container.isConnected || !svg.isConnected) return;
+		container.removeClass('is-image');
+		setIcon(container, 'image-off');
+	}, { once: true });
+	svg.append(image);
+	container.append(svg);
 }
 
 /**
@@ -470,7 +570,10 @@ async function renderFirstAvailableIcon(container: HTMLElement, rawIcons: string
  */
 export function classifyIconSpec(rawIcon: string | null | undefined): IconSpec | null {
 	const icon = rawIcon?.trim();
-	if (!icon) return null;
+	if (!icon || isIconColorDirective(icon)) return null;
+
+	const image = parseImageIcon(icon);
+	if (image) return { kind: 'image', target: image };
 
 	const emoji = icon.startsWith('emoji:') ? icon.slice('emoji:'.length).trim() : icon;
 	if (emoji && containsNonAscii(emoji)) return { kind: 'emoji', text: emoji };

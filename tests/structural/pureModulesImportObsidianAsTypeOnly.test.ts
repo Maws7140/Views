@@ -31,6 +31,7 @@ const PURE_MODULES = [
 	'src/logic/calendarGrid.ts',
 	'src/logic/heatBuckets.ts',
 	'src/logic/contentIndex.ts',
+	'src/logic/iconStyle.ts',
 	'src/graph/forceLayout.ts',
 	'src/graph/graphFilters.ts',
 	'src/graph/graphDepth.ts',

@@ -1,5 +1,6 @@
 import { getIcon, type App } from 'obsidian';
-import { classifyIconSpec, lookupExternalIconChar, type ExternalIconDescriptor } from '../collection/appearance';
+import { classifyIconSpec, lookupExternalIconChar, resolveImageIconSource, type ExternalIconDescriptor } from '../collection/appearance';
+import { readableOn, splitIconChain } from '../logic/iconStyle';
 import type { GraphNodeKind } from './types';
 
 /**
@@ -22,9 +23,15 @@ import type { GraphNodeKind } from './types';
  * generic glyph.
  */
 
-export type IconGlyph =
+export type IconGlyph = (
 	| { kind: 'text'; text: string; fontFamily?: string }
-	| { kind: 'bitmap'; bitmap: HTMLCanvasElement };
+	| { kind: 'bitmap'; bitmap: HTMLCanvasElement }
+) & {
+	/** Hex color painted behind the icon's own square only. */
+	backdrop?: string;
+	/** Glyph color that reads on the backdrop, for text glyphs. */
+	ink?: string;
+};
 
 /** One glyph per node kind when a node has no icon of its own, or none of its
  * icon specs could be resolved. */
@@ -61,14 +68,28 @@ export class IconRaster {
 	 * repaint rather than one per icon.
 	 */
 	request(rawIcons: string[], kind: GraphNodeKind, sizePx: number, color: string, onReady: () => void): IconGlyph | null {
+		const { icons, color: backdrop } = splitIconChain(rawIcons);
+		// On a backdrop the glyph takes the readable ink, not the theme color.
+		const ink = backdrop ? readableOn(backdrop) : color;
+		const decorate = (glyph: IconGlyph | null): IconGlyph | null =>
+			glyph && backdrop ? { ...glyph, backdrop, ink } : glyph;
 		let pending = false;
-		for (const rawIcon of rawIcons) {
+		for (const rawIcon of icons) {
 			const spec = classifyIconSpec(rawIcon);
 			if (!spec) continue;
-			if (spec.kind === 'emoji') return { kind: 'text', text: spec.text };
+			if (spec.kind === 'emoji') return decorate({ kind: 'text', text: spec.text });
+			if (spec.kind === 'image') {
+				const src = resolveImageIconSource(this.app, spec.target);
+				if (!src) continue;
+				const glyph = this.requestImage(src, sizePx, onReady);
+				if (glyph === 'failed') continue;
+				if (glyph) return decorate(glyph);
+				pending = true;
+				continue;
+			}
 			if (spec.kind === 'lucide') {
-				const glyph = this.requestBitmap(spec.name, sizePx, color, onReady);
-				if (glyph) return glyph;
+				const glyph = this.requestBitmap(spec.name, sizePx, ink, onReady);
+				if (glyph) return decorate(glyph);
 				// A Lucide name always rasterizes eventually, so this is a frame
 				// of latency rather than a failure. Waiting for it beats showing
 				// a folder icon in its place and then swapping.
@@ -80,12 +101,31 @@ export class IconRaster {
 				pending = true;
 				continue;
 			}
-			if (char) return { kind: 'text', text: char, fontFamily: spec.descriptor.fontFamily };
+			if (char) return decorate({ kind: 'text', text: char, fontFamily: spec.descriptor.fontFamily });
 		}
 		// Nothing resolved. While a candidate is still in flight, draw nothing
 		// rather than a default glyph that would be replaced a frame later.
 		if (pending) return null;
-		return this.requestBitmap(defaultIconName(kind), sizePx, color, onReady);
+		return decorate(this.requestBitmap(defaultIconName(kind), sizePx, ink, onReady));
+	}
+
+	/** A vault or web image drawn into a square bitmap, aspect kept. */
+	private requestImage(src: string, sizePx: number, onReady: () => void): IconGlyph | 'failed' | null {
+		const key = `img|${src}|${Math.round(sizePx)}`;
+		const cached = this.bitmaps.get(key);
+		if (cached === 'pending') return null;
+		if (cached === 'failed') return 'failed';
+		if (cached) return { kind: 'bitmap', bitmap: cached };
+		this.bitmaps.set(key, 'pending');
+		rasterizeImage(src, sizePx).then((bitmap) => {
+			this.bitmaps.set(key, bitmap);
+			this.scheduleReady(onReady);
+		}).catch(() => {
+			this.bitmaps.set(key, 'failed');
+			// The next candidate can paint now; ask for the frame that shows it.
+			this.scheduleReady(onReady);
+		});
+		return null;
 	}
 
 	private requestBitmap(name: string, sizePx: number, color: string, onReady: () => void): IconGlyph | null {
@@ -165,4 +205,76 @@ function rasterize(svg: SVGSVGElement, sizePx: number, color: string): Promise<H
 		image.onerror = () => reject(new Error(`icon decode failed`));
 		image.src = dataUri;
 	});
+}
+
+function rasterizeImage(src: string, sizePx: number): Promise<HTMLCanvasElement> {
+	const side = Math.max(1, Math.round(sizePx * OVERSAMPLE));
+	return new Promise((resolve, reject) => {
+		const image = new Image();
+		image.onload = () => {
+			const canvas = document.createElement('canvas');
+			canvas.width = side;
+			canvas.height = side;
+			const ctx = canvas.getContext('2d');
+			const width = image.naturalWidth || side;
+			const height = image.naturalHeight || side;
+			if (!ctx) {
+				reject(new Error('canvas 2d context unavailable'));
+				return;
+			}
+			// Contain, centered: the whole image shows, as in the DOM renderer.
+			const scale = Math.min(side / width, side / height);
+			const w = width * scale;
+			const h = height * scale;
+			ctx.drawImage(image, (side - w) / 2, (side - h) / 2, w, h);
+			resolve(canvas);
+		};
+		image.onerror = () => reject(new Error('image icon decode failed'));
+		image.src = src;
+	});
+}
+
+/**
+ * The one way every canvas surface paints a glyph: graph nodes, mind map pills
+ * and tree tiles. A backdrop fills the icon's own square, slightly rounded,
+ * and nothing else on the node.
+ */
+export function paintIconGlyph(
+	ctx: CanvasRenderingContext2D,
+	glyph: IconGlyph,
+	cx: number,
+	cy: number,
+	color: string,
+	size: number,
+	fontFamily: string,
+): void {
+	if (glyph.backdrop) {
+		const pad = size * 0.12;
+		const side = size + pad * 2;
+		const x = cx - side / 2;
+		const y = cy - side / 2;
+		const r = side * 0.22;
+		ctx.save();
+		ctx.beginPath();
+		ctx.moveTo(x + r, y);
+		ctx.arcTo(x + side, y, x + side, y + side, r);
+		ctx.arcTo(x + side, y + side, x, y + side, r);
+		ctx.arcTo(x, y + side, x, y, r);
+		ctx.arcTo(x, y, x + side, y, r);
+		ctx.closePath();
+		ctx.fillStyle = glyph.backdrop;
+		ctx.fill();
+		ctx.restore();
+	}
+	if (glyph.kind === 'bitmap') {
+		ctx.drawImage(glyph.bitmap, cx - size / 2, cy - size / 2, size, size);
+		return;
+	}
+	ctx.fillStyle = glyph.ink ?? color;
+	// An icon-font glyph is a codepoint that only means something in its own
+	// face, so it names the family; an emoji takes the interface font.
+	ctx.font = `${size * 0.85}px ${glyph.fontFamily ?? fontFamily}`;
+	ctx.textAlign = 'center';
+	ctx.textBaseline = 'middle';
+	ctx.fillText(glyph.text, cx, cy + 1);
 }
