@@ -1,0 +1,20 @@
+import type { Workflow } from './model';
+export const WORKFLOW_PRESETS: Record<string, Workflow> = {
+	'Publish metadata': { name: 'Publish metadata', steps: [{ kind: 'property', property: 'status', value: 'Published' }, { kind: 'property', property: 'published', value: new Date().toISOString().slice(0, 10) }] },
+	'Append text': { name: 'Append text', steps: [{ kind: 'append', text: '\n\nReviewed.\n' }] },
+	'Replace text': { name: 'Replace text', steps: [{ kind: 'replace', find: 'old text', text: 'new text' }] },
+	'Move / archive': { name: 'Archive', steps: [{ kind: 'move', folder: 'Archive' }] },
+	'Rename': { name: 'Rename notes', steps: [{ kind: 'rename', pattern: '{index} - {name}' }] },
+	'Duplicate': { name: 'Duplicate notes', steps: [{ kind: 'duplicate', folder: 'Copies' }] },
+	'Trash': { name: 'Trash selected notes', steps: [{ kind: 'trash' }] },
+	'Export JSON': { name: 'Export JSON', steps: [{ kind: 'export', format: 'json', destination: 'Exports/selection.json', content: true }] },
+	'Export CSV': { name: 'Export CSV', steps: [{ kind: 'export', format: 'csv', destination: 'Exports/selection.csv', content: true }] },
+	'Export Markdown': { name: 'Export Markdown', steps: [{ kind: 'export', format: 'markdown', destination: 'Exports/selection.md', content: true }] },
+	'Export HTML': { name: 'Export HTML', steps: [{ kind: 'export', format: 'html', destination: 'Exports/selection.html', content: true }] },
+	'JavaScript planner': { name: 'Generate slugs', steps: [], script: "// Each returned step targets only its selected source note.\nreturn notes.map(note => ({kind: 'property', paths: [note.path], property: 'slug', value: note.path.split('/').pop().replace(/\\.md$/i, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}));" },
+	'Obsidian command': { name: 'Run Obsidian command', steps: [{ kind: 'obsidian-command', id: 'REPLACE-WITH-COMMAND-ID' }] },
+	'External script': { name: 'Run Python script', steps: [{ kind: 'command', executable: 'python', args: ['Scripts/process_notes.py'], timeout: 60 }] },
+	'Git stage selected': { name: 'Git stage selected', steps: [{ kind: 'command', executable: 'git', args: ['--literal-pathspecs', 'add', '--', '{{paths}}'] }] },
+	'Git commit selected': { name: 'Git commit selected', steps: [{ kind: 'command', executable: 'git', args: ['--literal-pathspecs', 'commit', '--only', '-m', 'Update selected notes', '--', '{{paths}}'] }] },
+	'Git push': { name: 'Git push branch', steps: [{ kind: 'command', executable: 'git', args: ['push'] }] },
+};

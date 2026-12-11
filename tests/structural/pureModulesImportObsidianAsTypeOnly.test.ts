@@ -50,6 +50,8 @@ const PURE_MODULES = [
 	'src/logic/cmsSelection.ts',
 	'src/logic/cmsInspector.ts',
 	'src/logic/cmsChangePlan.ts',
+	'src/logic/cmsDrafts.ts',
+	'src/cms/actions.ts',
 	'src/logic/cmsHistory.ts',
 ];
 
