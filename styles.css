@@ -4484,6 +4484,44 @@ body.is-phone .views-canvas-tool .svg-icon {
 .views-tree-canvas .views-canvas:active {
   cursor: grabbing;
 }
+/* Native Bases note icons. The existing internal link remains untouched. */
+.bases-view[data-view-type="table"] .views-table-note-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	inline-size: 24px;
+	min-inline-size: 24px;
+	block-size: 24px;
+	padding: 2px;
+	margin-inline-end: 4px;
+	vertical-align: middle;
+	color: var(--text-muted);
+	background: transparent;
+	border: 0;
+	box-shadow: none;
+	border-radius: var(--radius-s);
+}
+.views-table-note-icon-glyph {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	inline-size: 18px;
+	block-size: 18px;
+	font-size: 17px;
+	line-height: 1;
+}
+.views-table-note-icon-glyph svg { inline-size: 17px; block-size: 17px; }
+.views-table-note-icon-glyph.is-emoji { font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
+.bases-view[data-view-type="table"] .views-table-note-icon:focus-visible {
+	outline: 2px solid var(--interactive-accent);
+	outline-offset: 1px;
+}
+.bases-view[data-view-type="table"] .views-table-note-icon:active { background: var(--background-modifier-active-hover); }
+@media (hover: hover) and (pointer: fine) {
+	.bases-view[data-view-type="table"] .views-table-note-icon:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
+}
+
 /* Offline searchable note icon picker. */
 .views-icon-picker { display: flex; flex-direction: column; gap: 12px; min-inline-size: 0; max-block-size: 76dvh; }
 .views-icon-picker-current { display: flex; align-items: center; gap: 12px; color: var(--text-muted); font-size: var(--font-small); }
@@ -4560,6 +4598,31 @@ body.is-phone .views-canvas-tool .svg-icon {
 .views-icon-picker-footer-actions { display: flex; gap: 8px; }
 @media (pointer: coarse) {
 	.views-icon-picker-swatch { inline-size: 34px; block-size: 34px; }
+}
+
+/* Swatch in front of the icon color property in a note's Properties. */
+button.views-icon-color-swatch,
+button.views-icon-color-swatch:not(.clickable-icon) {
+	flex: none;
+	align-self: center;
+	inline-size: 18px;
+	block-size: 18px;
+	min-inline-size: 18px;
+	margin-inline: var(--size-4-1) var(--size-4-2);
+	padding: 0;
+	border: 1px solid var(--background-modifier-border-hover);
+	border-radius: var(--radius-s);
+	background: var(--views-icon-color-swatch, transparent) !important;
+	box-shadow: none;
+	cursor: pointer;
+}
+button.views-icon-color-swatch.is-empty {
+	background: linear-gradient(135deg, transparent 45%, var(--text-error) 45% 55%, transparent 55%) !important;
+}
+button.views-icon-color-swatch:hover { border-color: var(--interactive-accent); }
+.metadata-property-value:has(> .views-icon-color-swatch) { display: flex; align-items: center; }
+@media (pointer: coarse) {
+	.views-icon-color-swatch { inline-size: 26px; block-size: 26px; min-inline-size: 26px; }
 }
 
 /* A note icon in any view opens the icon and color picker. */
