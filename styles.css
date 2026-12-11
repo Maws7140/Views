@@ -4551,6 +4551,29 @@ body.is-phone .views-canvas-tool .svg-icon {
 .views-explore-actions svg { width: 17px; height: 17px; }
 .views-action-editor-row { border-bottom: 1px solid var(--background-modifier-border); padding-block: 8px; }
 .views-comment-input { width: 100%; resize: vertical; }
+/* Matrix uses sparse data and bounded axis pages instead of a giant Cartesian DOM. */
+.views-matrix { max-width: 100%; }
+.views-matrix-toolbar > div { display: flex; align-items: center; gap: 6px; }
+.views-matrix-scroll { overflow: auto; max-height: 720px; }
+.views-matrix-table { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; }
+.views-matrix-table caption { text-align: start; color: var(--text-muted); padding: 10px; font-size: var(--font-small); }
+.views-matrix-table th, .views-matrix-table td { padding: 10px; border-right: 1px solid var(--background-modifier-border); border-bottom: 1px solid var(--background-modifier-border); min-width: 150px; max-width: 260px; vertical-align: top; overflow-wrap: anywhere; }
+.views-matrix-table th { background: var(--background-secondary); text-align: start; }
+.views-matrix-table thead th { position: sticky; top: 0; z-index: 2; }
+.views-matrix-table tbody th, .views-matrix-table tfoot th { position: sticky; left: 0; z-index: 1; }
+.views-matrix-card { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px; margin-bottom: 6px; background: var(--background-secondary); border: 1px solid var(--background-modifier-border); border-radius: 8px; }
+.views-matrix-card a { overflow-wrap: anywhere; }
+.views-matrix-card button { min-height: 36px; }
+.views-matrix-value { width: 100%; font-variant-numeric: tabular-nums; min-height: 40px; }
+.views-matrix-note-link { display: block; padding: 8px; }
+.views-matrix-empty { color: var(--text-faint); }
+@media (max-width: 600px) {
+ .views-explore-card { padding: 10px; gap: 6px; }
+ .views-explore-slot { padding: 6px; }
+ .views-explore-toolbar button, .views-matrix-toolbar button { min-height: 40px; }
+ .views-explore-actions button { flex: 1 0 auto; }
+}
+
 /* Native Bases note icons. The existing internal link remains untouched. */
 .bases-view[data-view-type="table"] .views-table-note-icon {
 	display: inline-flex;
