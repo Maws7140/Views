@@ -4747,6 +4747,7 @@ body.is-phone .views-canvas-tool .svg-icon {
 .views-tree-canvas .views-canvas:active {
   cursor: grabbing;
 }
+
 /* Charts: theme-native marks and a keyboard-accessible value table. */
 .views-chart-host { height: 100%; overflow: auto; padding: 20px; color: var(--text-normal); }
 .views-chart-plot { width: 100%; overflow-x: auto; }
@@ -4789,6 +4790,7 @@ body.is-phone .views-canvas-tool .svg-icon {
 .views-nav-section-editor { padding: 12px; margin: 12px 0; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); }
 @media (hover: none) { .views-nav-row .views-nav-pin { opacity: 1; } }
 @media (max-width: 480px) { .views-chart-host { padding: 10px; } .views-chart-data td, .views-chart-data th { padding: 6px; } }
+
 /* Explore: a bounded strip of note previews. Native scrolling handles touch gestures. */
 .views-explore { display: flex; flex-direction: column; min-height: 320px; max-width: 100%; overflow: hidden; }
 .views-explore-toolbar, .views-matrix-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px; border-bottom: 1px solid var(--background-modifier-border); }
