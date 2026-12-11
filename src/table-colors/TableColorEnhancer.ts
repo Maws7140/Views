@@ -143,6 +143,8 @@ export class TableColorEnhancer extends Component {
 			'.views-graph-host',
 			'.views-tree',
 			'.views-tree-canvas',
+			'.views-chart-host',
+			'.views-nav-host',
 			'.views-cms-host',
 		].join(', ')) !== null;
 	}
@@ -342,8 +344,13 @@ export class TableColorEnhancer extends Component {
 	 * the wrappers are walked through first to reach the text.
 	 */
 	private valueChipTarget(valueEl: HTMLElement): HTMLElement | null {
-		let current = valueEl;
+		// Other plugins may add a palette button next to the editor. It must not
+		// force the fallback onto the full-width property container.
+		let current = valueEl.querySelector<HTMLElement>('.metadata-input-longtext') ?? valueEl;
 		while (true) {
+			// Keep Obsidian's editor as the value. Wrapping its text nodes breaks
+			// selection/IME and can paint a second pill while the user is typing.
+			if (current.matches('.metadata-input-longtext, [contenteditable="true"]')) return current;
 			const children = Array.from(current.children) as HTMLElement[];
 			if (children.length !== 1) break;
 			const child = children[0];
@@ -448,8 +455,12 @@ export class TableColorEnhancer extends Component {
 		});
 		if (!pills.length) {
 			const value = sourceValue ?? this.renderedValueSeed(valueEl);
-			if (value && this.applyCellColor(valueEl, propertyId, value, palette)) changed += 1;
-			else if (valueEl.hasClass('views-colored-pill')) this.clearElement(valueEl);
+			// The property container also contains edit/color buttons and stretches
+			// across the panel. Paint the existing value, not that container.
+			const target = valueEl.querySelector<HTMLElement>('.metadata-input-longtext, .metadata-link-inner') ?? valueEl;
+			if (target !== valueEl && valueEl.hasClass('views-colored-pill')) this.clearElement(valueEl);
+			if (value && this.applyCellColor(target, propertyId, value, palette)) changed += 1;
+			else if (!value && target.hasClass('views-colored-pill')) this.clearElement(target);
 		}
 		return changed;
 	}
@@ -475,8 +486,13 @@ export class TableColorEnhancer extends Component {
 		if (checkbox) return checkbox.checked;
 		const control = element.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('input, textarea, select');
 		if (control?.value.trim()) return control.value;
-		const text = element.textContent?.trim();
-		if (text) return text;
+		// Identity glyphs are presentation, never part of a value's color seed.
+		const walker = element.ownerDocument.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+		let text = '', node: Node | null;
+		while ((node = walker.nextNode())) {
+			if (!node.parentElement?.closest('.views-semantic-icon, .views-table-note-icon')) text += node.textContent;
+		}
+		if (text.trim()) return text.trim();
 		const image = element.querySelector<HTMLImageElement>('img');
 		if (image) return image.alt.trim() || image.currentSrc || image.src;
 		const link = element.querySelector<HTMLAnchorElement>('a[href]');

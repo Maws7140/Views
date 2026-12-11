@@ -7,6 +7,10 @@ import { KanbanView, KanbanViewType } from '../KanbanView';
 import { SearchView, SearchViewType } from '../SearchView';
 import { TimelineView, TimelineViewType } from '../TimelineView';
 import { TreeView, TreeViewType } from '../TreeView';
+import { ChartView, ChartViewType } from '../ChartView';
+import { NavigatorView, NavigatorViewType } from '../NavigatorView';
+import { ExploreView, ExploreViewType } from '../ExploreView';
+import { MatrixView, MatrixViewType } from '../MatrixView';
 import type ViewsPlugin from '../main';
 import type { BasesViewFactory, IconName, ViewOption } from 'obsidian';
 
@@ -35,6 +39,34 @@ export interface ViewDefinition {
 
 /** Add future Bases views here without expanding the plugin lifecycle entrypoint. */
 export const VIEW_DEFINITIONS: readonly ViewDefinition[] = [
+	{
+		type: ExploreViewType,
+		name: 'Views · Explore',
+		icon: 'lucide-compass',
+		factory: () => (controller, containerEl) => new ExploreView(controller, containerEl),
+		options: ExploreView.getViewOptions,
+	},
+	{
+		type: MatrixViewType,
+		name: 'Views · Matrix',
+		icon: 'lucide-table',
+		factory: () => (controller, containerEl) => new MatrixView(controller, containerEl),
+		options: MatrixView.getViewOptions,
+	},
+	{
+		type: ChartViewType,
+		name: 'Views · Charts',
+		icon: 'lucide-chart-column',
+		factory: (plugin) => (controller, containerEl) => new ChartView(plugin, controller, containerEl),
+		options: ChartView.getViewOptions,
+	},
+	{
+		type: NavigatorViewType,
+		name: 'Views · List+',
+		icon: 'lucide-list',
+		factory: (plugin) => (controller, containerEl) => new NavigatorView(plugin, controller, containerEl),
+		options: NavigatorView.getViewOptions,
+	},
 	{
 		type: TimelineViewType,
 		name: 'Views · Timeline',
